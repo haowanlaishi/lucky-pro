@@ -8,6 +8,9 @@
     "limitsNavigationsToAppBoundDomains": true
   },
   "plugins": {
-    "Haptics": {}
+    "Haptics": {},
+    "CapacitorHttp": {
+      "enabled": true
+    }
   }
 }
