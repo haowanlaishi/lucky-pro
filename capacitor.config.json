@@ -4,8 +4,7 @@
   "webDir": "www",
   "ios": {
     "contentInset": "never",
-    "backgroundColor": "#f4f6f9",
-    "limitsNavigationsToAppBoundDomains": true
+    "backgroundColor": "#f4f6f9"
   },
   "plugins": {
     "Haptics": {},
