@@ -1,0 +1,80 @@
+name: Build Unsigned iOS
+
+on: [workflow_dispatch]
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Sync web app into iOS project
+        run: npx cap sync ios
+
+      - name: Verify bundle
+        run: |
+          echo "=== 产物入口 ==="
+          ls -l ios/App/App/public/index.html
+          echo "=== 核对功能是否进入产物 ==="
+          COUNT=$(grep -c "kjFetch" ios/App/App/public/index.html || true)
+          echo "kjFetch 出现次数: $COUNT"
+          test "$COUNT" -ge 2
+          echo "=== 图片资源 ==="
+          ls ios/App/App/public/images | wc -l
+          test -f ios/App/App/public/images/99.webp
+          echo "=== iOS 侧配置 ==="
+          cat ios/App/App/capacitor.config.json
+          grep -q "CapacitorHttp" ios/App/App/capacitor.config.json
+
+      - name: Build unsigned archive
+        run: |
+          cd ios/App
+          xcodebuild \
+            -project App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            archive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package IPA
+        run: |
+          cd "$RUNNER_TEMP"
+          rm -rf Payload lucky-unsigned.ipa
+          mkdir -p Payload
+          cp -R App.xcarchive/Products/Applications/App.app Payload/
+          rm -rf Payload/App.app/_CodeSignature
+          zip -qry -X lucky-unsigned.ipa Payload
+          ls -lh lucky-unsigned.ipa
+          echo "=== 包内结构前 20 项 ==="
+          unzip -l lucky-unsigned.ipa | head -20
+
+      - name: Verify IPA
+        run: |
+          cd "$RUNNER_TEMP"
+          unzip -l lucky-unsigned.ipa | grep -q "Payload/App.app/Info.plist"
+          unzip -p lucky-unsigned.ipa Payload/App.app/Info.plist > /tmp/Info.plist
+          echo "Bundle ID: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' /tmp/Info.plist)"
+          echo "版本: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' /tmp/Info.plist)"
+          unzip -p lucky-unsigned.ipa Payload/App.app/public/index.html | grep -c "kjFetch"
+          unzip -l lucky-unsigned.ipa | grep -c "Payload/App.app/public/images/" || true
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-unsigned-ipa
+          path: ${{ runner.temp }}/lucky-unsigned.ipa
+          retention-days: 30
