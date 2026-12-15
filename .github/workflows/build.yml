@@ -1,35 +1,60 @@
 name: Build Unsigned iOS
+
 on: [workflow_dispatch]
+
 jobs:
   build:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-      
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          
-      - name: Install deps & sync
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Sync web app into iOS project
+        run: npx cap sync ios
+
+      - name: Verify bundle
         run: |
-          npm install
-          npx cap sync ios
-          
+          echo "=== 产物入口 ==="
+          ls -l ios/App/App/public/index.html
+          echo "=== 核对功能是否进入产物 ==="
+          grep -c "kjFetch" ios/App/App/public/index.html
+          echo "=== iOS 侧配置 ==="
+          cat ios/App/App/capacitor.config.json
+          echo "=== 校验 CapacitorHttp 开关 ==="
+          grep -q "CapacitorHttp" ios/App/App/capacitor.config.json
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
       - name: Build unsigned archive
         run: |
           cd ios/App
-          xcodebuild -project App.xcodeproj -scheme App \
-            -configuration Release -sdk iphoneos \
-            -archivePath $RUNNER_TEMP/App.xcarchive \
-            archive CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
-            
+          xcodebuild \
+            -project App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            archive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
       - name: Package artifact
         run: |
-          cd $RUNNER_TEMP
+          cd "$RUNNER_TEMP"
           zip -r App-unsigned.xcarchive.zip App.xcarchive
-          
-      - name: Upload
+
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: ios-unsigned-build
