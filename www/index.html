@@ -135,6 +135,9 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .kjwarn{font-size:11px;line-height:1.5;color:#b26a00;background:#fdf2dd;border-radius:7px;padding:5px 8px}
 .kjres.win{color:#d0332e}
 .kjres.lose{color:var(--text-light);font-weight:normal}
+/* 6.7：一等奖出自——结果行下面一行小字，不折叠 */
+.kjfrom{font-size:11px;line-height:1.6;color:var(--text-light)}
+.kjfrom b{color:var(--text-sub);font-weight:bold}
 .kjbadge{display:block;width:fit-content;margin:5px auto 0;font-size:11px;line-height:16px;font-weight:bold;color:#fff;background:#d0332e;padding:1px 8px;border-radius:8px;pointer-events:none;white-space:nowrap}
 /* 6.5：开奖期号选择 */
 .kjissue{cursor:pointer;border-bottom:1px dashed currentColor;padding-bottom:1px}
@@ -334,7 +337,13 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 </div>
 
 <!-- 👆 插入结束 👆 -->
+<!-- 6.7：pdf.js，仅用于从体彩开奖公告 PDF 里读「一等奖出自」一行 -->
+<script src="vendor/pdf.min.js"></script>
 <script>
+// pdf.js 版本 3.11.174 的 legacy 构建（UMD），worker 走本地文件
+try {
+  if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
+} catch(e) {}
 let isMenuLocked = false;
 let ctxHandlers = null;   // 6.1：长按菜单三个按钮的当前句柄，用于换轮时摘除
 // 6.6：交互反馈支持分档，默认 MEDIUM（原统一 HEAVY）
@@ -929,6 +938,19 @@ async function nativeGet(url, referer){
   const d = res.data;
   return (typeof d === 'string') ? JSON.parse(d) : d;
 }
+// 6.7：原生 HTTP 取二进制（返回 base64），给 PDF 用
+async function nativeGetBase64(url, referer){
+  const P = nativePlugins().CapacitorHttp;
+  const res = await P.get({
+    url: url,
+    headers: { 'Referer': referer, 'Accept': 'application/pdf' },
+    responseType: 'arraybuffer',
+    connectTimeout: 15000,
+    readTimeout: 20000
+  });
+  if(!res || res.status < 200 || res.status >= 300) throw new Error('HTTP ' + (res && res.status));
+  return res.data;
+}
 const kjNum = v => { const n = Number(String(v==null?'':v).replace(/[^\d.]/g,'')); return isFinite(n) ? n : 0; };
 function kjShort(v){
   const n = kjNum(v);
@@ -954,7 +976,8 @@ async function kjFetch(type){
       back:  String(it.blue||'').split(',').map(Number).filter(n=>n>0),
       sales: it.sales, pool: it.poolmoney,
       hasFy: kjNum(it.fyjCount) > 0,
-      levels: (it.prizegrades||[]).map(g=>({ name: LV_SSQ[g.type], count: kjNum(g.typenum), money: kjNum(g.typemoney), add: 0 }))
+      levels: (it.prizegrades||[]).map(g=>({ name: LV_SSQ[g.type], count: kjNum(g.typenum), money: kjNum(g.typemoney), add: 0 })),
+      firstFrom: kjStripTags(it.content)   // 6.7：一等奖出自，福彩接口直接给
     }));
   }
   const gameNo = (type === 'dlt') ? '85' : '04';
@@ -977,9 +1000,43 @@ async function kjFetch(type){
       front: (type === 'dlt') ? a.slice(0,5) : a.slice(0,6),
       back:  (type === 'dlt') ? a.slice(5,7) : a.slice(6,7),
       sales: v.totalSaleAmount, pool: v.poolBalanceAfterdraw,
-      levels: Object.keys(map).map(k=>map[k])
+      levels: Object.keys(map).map(k=>map[k]),
+      pdf: v.drawPdfUrl || ''      // 6.7：一等奖出自只写在这份 PDF 里，按需异步解析
     };
   });
+}
+
+// 6.7：一等奖出自
+function kjStripTags(s){
+  return String(s||'').replace(/<[^>]*>/g,' ')
+    .replace(/&nbsp;/g,' ').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>')
+    .replace(/\s+/g,' ').trim();
+}
+// 体彩的「本期一等奖出自」只在开奖公告 PDF 里，按需下载后在内存中解析，不落盘
+async function kjPdfFirstFrom(draw){
+  if(!draw || !draw.pdf || draw.firstFrom) return draw ? draw.firstFrom : '';
+  if(draw._fromBusy) return '';
+  if(!window.pdfjsLib) return '';
+  draw._fromBusy = true;
+  try{
+    const b64 = await nativeGetBase64(draw.pdf, 'https://www.sporttery.cn/');
+    const bin = atob(b64);
+    const u8 = new Uint8Array(bin.length);
+    for(let i=0;i<bin.length;i++) u8[i] = bin.charCodeAt(i);
+    const doc = await pdfjsLib.getDocument({ data: u8, isEvalSupported: false }).promise;
+    const page = await doc.getPage(1);
+    const tc = await page.getTextContent();
+    const text = tc.items.map(it=>it.str).join('');
+    const m = text.match(/一等奖出自[：:]\s*([^。]*)/);
+    const v = m ? m[1].replace(/\s+/g,'').trim() : '';
+    draw.firstFrom = (v && v !== '无') ? v : '';
+    try{ doc.destroy(); }catch(e){}
+    return draw.firstFrom;
+  }catch(e){
+    return '';
+  }finally{
+    draw._fromBusy = false;
+  }
 }
 
 // —— 单注奖级判定 ——
@@ -1251,6 +1308,22 @@ function buildKjCard(){
     res.className = 'kjres ' + resCls;
     res.textContent = resTxt;
     wrap.appendChild(res);
+  }
+
+  // 6.7：一等奖出自——结果行下面一行小字，不折叠；拿不到就整行不显示
+  if(d.firstFrom || d.pdf){
+    const fromEl = document.createElement('div');
+    fromEl.className = 'kjfrom';
+    const showFrom = t => {
+      fromEl.innerHTML = '<b>一等奖出自：</b>' + t;
+      fromEl.style.display = '';
+    };
+    fromEl.style.display = 'none';
+    wrap.appendChild(fromEl);
+    if(d.firstFrom) showFrom(d.firstFrom);
+    else kjPdfFirstFrom(d).then(t => {
+      if(t) showFrom(t); else fromEl.remove();
+    });
   }
   return wrap;
 }
