@@ -27,6 +27,8 @@
   /* 1. 选号球和选中区 */
   .nb { background: var(--bg-input) !important; border-color: #48484a !important; color: var(--text-sub); }
   .nb.qf { color: #c0c0ff !important; border-color: #5c5c99 !important; }
+  /* 6.6：深色下未核对的球 */
+  .ball.raw { background: #3a3a3c !important; color: #f2f2f7 !important; box-shadow: inset 0 0 0 1px #48484a !important; }
   /* 👈 修复深色下选中后不发色的问题 */
   .nb.sel.red { background: #e63946 !important; color: #fff !important; border: none !important; }
 .nb.sel.blue { background: #0077b6 !important; color: #fff !important; border: none !important; }
@@ -111,7 +113,7 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .cp.show{display:inline-flex}
 .cp:active{transform:scale(.92)}
 .cb{font-size:13px;color:var(--text-light);background:none;border:none;cursor:pointer}
-.hl{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:10px}
+.hl{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:6px 8px 4px;margin:-6px -8px 0}/* 6.6：为长按浮起的缩放和金边留出裁切余量，卡片宽度不变 */
 /* ===== 6.3：开奖核对（仅原生 App 内可用） ===== */
 .ck{display:none;align-items:center;background:#fbf3e3;border:1px solid #f0e0c0;border-radius:10px;padding:1px 8px;font-size:12px;font-weight:bold;color:#a8761f;cursor:pointer;flex-shrink:0;white-space:nowrap;margin-right:6px}
 .ck.show{display:inline-flex}
@@ -148,11 +150,11 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .kjpick-row .ok{color:var(--p);font-weight:bold;width:14px;text-align:center}
 .kjpick-row.on{background:var(--bg-input);font-weight:bold}
 .kjbadge.q{background:#a0a6ae}
-.sc{position:relative;border-radius:8px;overflow:hidden;background:var(--bg-card);flex-shrink:0;transition:box-shadow .45s ease,filter .45s ease,transform .45s ease}
-/* 6.2：长按过程反馈——按下就开始浮起（阴影渐长），到 0.5 秒再进 pressing 抬起 */
-.sc.holding{box-shadow:0 8px 22px rgba(0,0,0,0.14);filter:brightness(0.97)}
-/* 6.5：长按菜单只让「其他记录」失焦，被按的那条保持清晰 */
-.sc.dim{filter:blur(1.5px) saturate(.92);opacity:.72}
+.sc{position:relative;border-radius:8px;overflow:hidden;background:var(--bg-card);flex-shrink:0;transition:box-shadow .16s ease,filter .16s ease,transform .16s ease}
+/* 6.6：长按过程反馈——按下即浮起，反应要快（原来 0.45s 太钝） */
+.sc.holding{transform:scale(1.02);box-shadow:0 10px 26px rgba(0,0,0,.18)}
+/* 6.6：长按菜单只让「其他记录」失焦，被按的那条保持清晰 */
+.sc.dim{filter:blur(3px) saturate(.7);opacity:.45}
 .sa{position:absolute;top:0;bottom:0;width:70px;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:bold;z-index:1;color:#fff;}
 .sa-right{right:0;background:#ff4d4f;}
 .sa-left{left:0;background:#52c41a;}
@@ -182,6 +184,8 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .ball.qf{background:#2d2d6b}
 .ball.qb{background:#d4a037}
 .ball.plain{background:#e4e7eb;color:#a9b0b8}
+/* 6.6：未核对的球——白底黑字，带一圈浅色描边（inset 不占布局尺寸） */
+.ball.raw{background:#fff;color:#333;box-shadow:inset 0 0 0 1px #e2dac9}
 .ball-lock{position:absolute;top:-2px;right:-2px;font-size:11px;color:#ffd700;text-shadow:0 0 2px #000;pointer-events:none;z-index:2;}
 .qp{display:flex;gap:6px;justify-content:center;margin-bottom:15px;flex-wrap:wrap;align-items:center;min-height:64px;padding:10px 12px;background:var(--bg-input);border-radius:10px;border:none}
 .qg{display:flex;gap:6px;align-items:center}
@@ -231,7 +235,7 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
   color: #fff !important; 
   border: none !important; 
 }
-.ctx-menu-overlay { position: fixed; top: 0; left: 0; width: 100vw; height: 100dvh; background: rgba(0,0,0,0.18); z-index: 2000; opacity: 0; visibility: hidden; transition: opacity 0.2s ease, visibility 0.2s; pointer-events: none; touch-action: none; }
+.ctx-menu-overlay { position: fixed; top: 0; left: 0; width: 100vw; height: 100dvh; background: rgba(0,0,0,0.12); z-index: 2000; opacity: 0; visibility: hidden; transition: opacity 0.2s ease, visibility 0.2s; pointer-events: none; touch-action: none; }
 .ctx-menu-overlay.show { opacity: 1; visibility: visible; pointer-events: auto; }
 /* 6.2：菜单改成常驻 flex + visibility 过渡，才能真的跑进场动画（display 切换无法过渡） */
 .ctx-menu { position: fixed; background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 16px 40px rgba(0,0,0,0.2); display: flex; flex-direction: column; overflow: hidden; width: 148px; z-index: 2001; pointer-events: none; visibility: hidden; opacity: 0; transform: scale(0.9) translateY(4px); transition: opacity 0.16s ease, transform 0.2s cubic-bezier(.2,.9,.3,1.25), visibility 0.16s; }
@@ -241,7 +245,11 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .ctx-menu-item:active { background: rgba(0,0,0,0.03); }
 .ctx-menu-item.copy { color: var(--s); }
 .ctx-menu-item.fill { color: var(--p); }
-.sc.pressing { transform: translateY(-2px) !important; box-shadow: 0 14px 34px rgba(0,0,0,0.22) !important; filter: brightness(0.99) !important; z-index: 10; transition: transform 0.18s ease-out, box-shadow 0.18s ease-out, filter 0.18s ease-out !important; overflow: hidden; }
+.sc.pressing { transform: translateY(-2px) scale(1.04) !important; box-shadow: 0 16px 36px rgba(0,0,0,0.24) !important; filter: brightness(1.04) !important; z-index: 10; transition: transform 0.16s ease-out, box-shadow 0.16s ease-out, filter 0.16s ease-out !important; overflow: hidden; }
+@media (prefers-color-scheme: dark){
+  /* 6.6：深色下阴影加深，否则浮不起来 */
+  .sc.pressing { box-shadow: 0 16px 36px rgba(0,0,0,0.5) !important; }
+}
 /* 6.1：原先重复三段的禁止选中规则合并为一段 */
 .hi, .nb, .hi *, .sc, .sc *, .hl, .hl *, .rw, .rw *, .ball, .ball *, .vl, .mg, .mg *,
 .btn, .mb, .hb, .tab, .pb { -webkit-touch-callout: none !important; -webkit-user-select: none !important; user-select: none !important; }
@@ -329,12 +337,41 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 <script>
 let isMenuLocked = false;
 let ctxHandlers = null;   // 6.1：长按菜单三个按钮的当前句柄，用于换轮时摘除
-function playFeedback() {
+// 6.6：交互反馈支持分档，默认 MEDIUM（原统一 HEAVY）
+function playFeedback(style) {
+  const s = style || 'MEDIUM';
   if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Haptics) {
-    window.Capacitor.Plugins.Haptics.impact({ style: 'HEAVY' }).catch(() => {});
+    window.Capacitor.Plugins.Haptics.impact({ style: s }).catch(() => {});
   } else if (navigator.vibrate) {
-    navigator.vibrate(15);
+    navigator.vibrate(s === 'HEAVY' ? 25 : (s === 'MEDIUM' ? 15 : 8));
   }
+}
+// 6.6：中奖分档震动——大奖重三下 / 中间档中两下 / 末等奖轻一下
+function winFeedback(level) {
+  const H = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Haptics;
+  const seq = level === 'big' ? ['HEAVY', 'HEAVY', 'HEAVY']
+            : level === 'mid' ? ['MEDIUM', 'MEDIUM'] : ['LIGHT'];
+  const gap = level === 'big' ? 160 : 120;   // iOS 连发会被合并，必须留间隔
+  if (H) {
+    seq.forEach((s, i) => setTimeout(() => { H.impact({ style: s }).catch(() => {}); }, i * gap));
+  } else if (navigator.vibrate) {
+    navigator.vibrate(level === 'big' ? [30, 80, 30, 80, 30] : (level === 'mid' ? [20, 60, 20] : [12]));
+  }
+}
+let lastWinKey = '';   // 同一期同一奖级组合只震一次
+function maybeWinFeedback() {
+  if (!kj || !kj.sum || !kj.draw) return;
+  const lvs = Object.keys(kj.sum).map(Number).filter(lv => lv > 0 && kj.sum[lv] > 0).sort((a, b) => a - b);
+  if (!lvs.length) return;                                  // 没中奖：不给任何反馈
+  const key = kj.draw.type + '#' + kj.draw.issue + '#' + lvs.join(',');
+  if (key === lastWinKey) return;
+  lastWinKey = key;
+  const top = lvs[0];                                       // 复式中多档取最高奖级
+  const last = (kj.draw.type === 'dlt') ? 7 : 6;             // 各玩法最低奖级
+  let level = 'mid';
+  if (top <= 2) level = 'big';
+  else if (top >= last) level = 'small';
+  winFeedback(level);
 }
 function getFibonacciLuckyNumbers(count, maxNum) {
   let timestamp = Date.now();
@@ -1144,6 +1181,7 @@ async function doCheck(){
     // 每次核对都回到最新一期
     kjAll = { list: list10, idx: 0 };
     kjApply(0, list, true);
+    maybeWinFeedback();   // 6.6：中奖分档震动（切期号查看不触发）
   }catch(e){
     toast('取开奖数据失败，请稍后重试');
   }finally{
@@ -1242,11 +1280,12 @@ function renderList(){
     const sar=document.createElement('div');sar.className='sa sa-right';sar.innerText='删除'; sar.onclick=()=>delRec(item.id);
     const div=document.createElement('div');div.className='hi';
     let html='';
-    // 上色规则：未核对或核对后没中的球一律灰底灰字，命中的恢复原色
-    const kjOn = !!(kj && kj.draw.type===item.type && !kj.noLevel);
+    // 6.6 上色规则：未核对=白底黑字；核对后命中=原色；核对后没中=灰底灰字
+    // 只要拿到开奖号码就判定上色，不再等奖级明细发布（noLevel 只影响结论文字）
+    const kjOn = !!(kj && kj.draw.type===item.type && (kj.draw.front||[]).length>0);
     const hitF = n => kjOn && kj.draw.front.indexOf(n) >= 0;
     const hitB = n => kjOn && kj.draw.back.indexOf(n) >= 0;
-    const colorOf = (base, hit) => 'ball ' + (kjOn ? (hit ? base : 'plain') : 'plain');
+    const colorOf = (base, hit) => 'ball ' + (kjOn ? (hit ? base : 'plain') : 'raw');
     if(item.type==='qxc'){
       const luckyCls = item.isLucky ? ' lucky' : '';
       html='<div class="rw">'; 
@@ -1358,7 +1397,7 @@ function bindSwipe(item){
       pressTimer = setTimeout(() => {
         item._isLongPressed = true;
         // 6.1：此处监听器是 passive，preventDefault 无效且会报错，已移除；靠 _isLongPressed 抑制 click
-        playFeedback();
+        playFeedback('LIGHT');
         item.parentElement.classList.remove('holding');
         item.parentElement.classList.add('pressing');
         const rect = item.getBoundingClientRect();
@@ -1669,7 +1708,7 @@ btnRandom.addEventListener('touchstart', (e) => {
     btnRandom.style.background = '';
     btnRandom.classList.add('flash');
     setTimeout(() => btnRandom.classList.remove('flash'), 300);
-    playFeedback();
+    playFeedback('MEDIUM');
     state.isLucky = true;
     state.locked = {};
     state.hasTriggerRandom = false;
@@ -1720,7 +1759,7 @@ btnConfirm.onclick = () => {
   const beforeCount = state.list.length;
   confirmSel();
   if (state.list.length > beforeCount) {
-    playFeedback();
+    playFeedback('MEDIUM');
     btnConfirm.classList.remove('flash');
     void btnConfirm.offsetWidth;
     btnConfirm.classList.add('flash');
@@ -1733,7 +1772,7 @@ $('cb').onclick=()=>{
   const isStar = state.view === 'star';
   const viewName = isStar ? '收藏' : '记录';
   if(confirm('确定要清空所有【'+LOT[state.type].name+'】的' + viewName + '吗？')){
-    playFeedback();
+    playFeedback('HEAVY');
     if (isStar) {
       state.starList = state.starList.filter(i=>i.type!==state.type);
     } else {
@@ -1910,7 +1949,7 @@ titleEl.addEventListener('touchend', e => {
       openGallery();
     } else {
       // 第一次滑动：震动提示，记录时间戳
-      playFeedback();
+      playFeedback('LIGHT');
       titleSwipeTime = now;
     }
   }
