@@ -106,7 +106,8 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .hp.closing{animation:hp-close .12s ease forwards}
 @keyframes hp-close{from{opacity:1;transform:translateY(0)}to{opacity:0;transform:translateY(-8px)}}
 .hh{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border);padding-bottom:8px;margin-bottom:10px;flex-shrink:0;position:relative;gap:8px}
-.ht{font-size:14px;font-weight:bold;color:var(--text-main)}
+.ht{font-size:14px;font-weight:bold;color:var(--text-main);transition:transform .12s ease,opacity .12s ease;-webkit-user-select:none;user-select:none}
+.ht.htap{transform:scale(.95);opacity:.55}
 .ta{color:#d4a037;font-size:12px;font-weight:bold;background:#fffaf0;padding:2px 10px;border-radius:12px;border:1px solid #f6e0b5;white-space:nowrap;margin-left:auto}
 .ta span{font-size:13px;font-weight:900}
 .cp{display:none;align-items:center;background:transparent;border:none;padding:2px 4px;font-size:13px;font-weight:bold;color:var(--gold);cursor:pointer;transition:all .2s;flex-shrink:0;white-space:nowrap}
@@ -119,6 +120,9 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .ck.show{display:inline-flex}
 .ck:active{transform:scale(.92)}
 .ck.busy{color:var(--text-light);pointer-events:none;opacity:.7;background:transparent}
+/* ===== 6.8：历史重号查重（入口＝双击页头标题，开/再双击关） ===== */
+.hbadge{display:block;width:fit-content;margin:5px auto 0;font-size:11px;line-height:16px;font-weight:bold;color:#c0392b;background:#fdecec;border:1px solid #f6c9c9;padding:0 8px;border-radius:8px;pointer-events:none;white-space:nowrap}
+@media (prefers-color-scheme:dark){.hbadge{background:#3a1f1f;color:#ff8a80;border-color:#5a2a2a}}
 .kjcard{background:linear-gradient(180deg,#fffdf8,#fff7ea);border:1px solid #f2e2c2;border-radius:12px;padding:11px 12px;display:flex;flex-direction:column;gap:8px;flex-shrink:0}
 @media (prefers-color-scheme:dark){.kjcard{background:linear-gradient(180deg,#241f16,#1e1a13);border-color:#3d3320}}
 .kjhead{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
@@ -1039,6 +1043,242 @@ async function kjPdfFirstFrom(draw){
   }
 }
 
+/* ===== 6.8：历史重号查重（只查一等 / 二等） ===== */
+const HC_X_KEY='lucky_hc_x', HC_DAY_KEY='lucky_hc_day';
+const HC_GAME={dlt:85,qxc:'04'};
+let HIST=null, HIST_DATE='', dupMark={}, hcBusy=false, hcOpen=false;
+
+function hcKeyAll(front,back){ return front.join(',')+'#'+back.join(','); }
+function hcKeySkip(front,back,skip){ return front.join(',')+'#'+back.filter((_,i)=>i!==skip).join(','); }
+
+function hcParseLine(type,line){
+  const p=String(line).split('|');
+  if(p.length<3) return null;
+  const issue=p[0].trim();
+  if(!/^\d+$/.test(issue)) return null;
+  let front=[], back=[];
+  if(type==='qxc'){
+    front=p[1].trim().split(/\s+/).map(Number);
+    back=[Number(p[2])];
+  }else{
+    const f=p[1].trim(), b=p[2].trim();
+    for(let i=0;i+1<f.length;i+=2) front.push(Number(f.substr(i,2)));
+    for(let i=0;i+1<b.length;i+=2) back.push(Number(b.substr(i,2)));
+  }
+  if(!front.length||!back.length) return null;
+  if(front.some(isNaN)||back.some(isNaN)) return null;
+  return {issue,front,back};
+}
+function hcAdd(type,rec){
+  const h=HIST&&HIST[type];
+  if(!h||!rec||h.seen.has(rec.issue)) return;
+  h.seen.add(rec.issue);
+  h.first.set(hcKeyAll(rec.front,rec.back), rec.issue);
+  for(let i=0;i<rec.back.length;i++) h.second.set(hcKeySkip(rec.front,rec.back,i), rec.issue);
+  if(!h.last || Number(rec.issue)>Number(h.last)) h.last=rec.issue;
+  h.count++;
+}
+async function hcLoad(){
+  if(HIST) return HIST;
+  HIST={};
+  let txt='';
+  try{
+    const r=await fetch('hist.txt');
+    if(r.ok) txt=await r.text();
+  }catch(e){}
+  if(!txt) throw new Error('no hist');
+  let cur=null;
+  txt.split('\n').forEach(raw=>{
+    const line=raw.trim();
+    if(!line) return;
+    if(line.charAt(0)==='#'){
+      const body=line.slice(1).trim();
+      const m=body.match(/^(dlt|qxc|ssq)\s+(\d+)\s+(\S+)/);
+      if(m){
+        HIST[m[1]]={first:new Map(),second:new Map(),seen:new Set(),last:m[3],base:+m[2],count:0};
+        cur=null; return;
+      }
+      if(/^(dlt|qxc|ssq)$/.test(body)){ cur=body; return; }
+      const d=body.match(/(\d{4}-\d{2}-\d{2})/);
+      if(d) HIST_DATE=d[1];
+      return;
+    }
+    if(cur) hcAdd(cur, hcParseLine(cur,line));
+  });
+  try{
+    const x=JSON.parse(localStorage.getItem(HC_X_KEY)||'{}');
+    Object.keys(x).forEach(t=>{ (x[t]||[]).forEach(l=>hcAdd(t, hcParseLine(t,l))); });
+  }catch(e){}
+  return HIST;
+}
+function hcToday(){
+  const d=new Date();
+  return d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(d.getDate());
+}
+function hcSaveExtra(t,lines){
+  try{
+    let x={};
+    try{ x=JSON.parse(localStorage.getItem(HC_X_KEY)||'{}'); }catch(e){}
+    const arr=x[t]||[];
+    const seen=new Set(arr.map(l=>l.split('|')[0]));
+    lines.forEach(l=>{ const k=l.split('|')[0]; if(!seen.has(k)){ seen.add(k); arr.push(l); } });
+    x[t]=arr.slice(-400);
+    localStorage.setItem(HC_X_KEY, JSON.stringify(x));
+  }catch(e){}
+}
+async function hcPullNew(type){
+  const h=HIST[type];
+  if(!h) return 0;
+  const lines=[];
+  if(type==='ssq'){
+    const base='https://www.cwl.gov.cn/cwl_admin/front/cwlkj/search/kjxx/findDrawNotice?name=ssq&issueCount=';
+    let j=await nativeGet(base+'100','https://www.cwl.gov.cn/');
+    let arr=(j&&j.result)||[];
+    if(arr.length && arr.every(it=>Number(it.code)>Number(h.last)) && arr.length>=100){
+      const j2=await nativeGet(base+'300','https://www.cwl.gov.cn/');
+      const arr2=(j2&&j2.result)||[];
+      if(arr2.length>arr.length) arr=arr2;
+    }
+    arr.forEach(it=>{
+      if(Number(it.code)<=Number(h.last)) return;
+      const f=String(it.red||'').split(',').map(Number).filter(n=>n>0).sort((a,b)=>a-b);
+      const b=Number(it.blue);
+      if(f.length!==6||!b) return;
+      lines.push(it.code+'|'+f.map(pad2).join('')+'|'+pad2(b));
+    });
+  }else{
+    const g=HC_GAME[type];
+    const got=[];
+    for(let pg=1; pg<=5; pg++){
+      const url='https://webapi.sporttery.cn/gateway/lottery/getHistoryPageListV1.qry?gameNo='+g+'&provinceId=0&pageSize=100&isVerify=1&pageNo='+pg;
+      const j=await nativeGet(url,'https://www.sporttery.cn/');
+      const arr=(j&&j.value&&j.value.list)||[];
+      if(!arr.length) break;
+      let hitOld=false;
+      arr.forEach(v=>{
+        if(Number(v.lotteryDrawNum)<=Number(h.last)){ hitOld=true; return; }
+        const n=String(v.lotteryDrawResult||'').trim().split(/\s+/).map(Number).filter(x=>!isNaN(x));
+        if(n.length<7) return;
+        if(type==='dlt') lines.push(v.lotteryDrawNum+'|'+n.slice(0,5).map(pad2).join('')+'|'+n.slice(5,7).map(pad2).join(''));
+        else lines.push(v.lotteryDrawNum+'|'+n.slice(0,6).join(' ')+'|'+n[6]);
+      });
+      if(hitOld||arr.length<100) break;
+    }
+  }
+  lines.forEach(l=>hcAdd(type, hcParseLine(type,l)));
+  if(lines.length) hcSaveExtra(type,lines);
+  return lines.length;
+}
+async function hcUpdate(){
+  if(!hasNativeHttp()) return 0;
+  const today=hcToday();
+  if(localStorage.getItem(HC_DAY_KEY)===today) return -1;   // -1 = 今天已检查过
+  let total=0, ok=true;
+  for(const t of ['dlt','qxc','ssq']){
+    try{ total += await hcPullNew(t); }catch(e){ ok=false; }
+  }
+  if(ok) localStorage.setItem(HC_DAY_KEY,today);
+  return total;
+}
+function hcCombos(arr,k){
+  const out=[];
+  (function rec(start,cur){
+    if(cur.length===k){ out.push(cur.slice()); return; }
+    for(let i=start;i<arr.length;i++){ cur.push(arr[i]); rec(i+1,cur); cur.pop(); }
+  })(0,[]);
+  return out;
+}
+function hcItemBets(item){
+  const cfg=LOT[item.type];
+  const fg=cfg.groups[0], bg=cfg.groups[1];
+  let front=[...(item.numbers[fg.id]||[])];
+  let back=[...(item.numbers[bg.id]||[])];
+  const multi = item.mode==='multi' && item.type!=='qxc';
+  if(item.type!=='qxc'){ front.sort((a,b)=>a-b); back.sort((a,b)=>a-b); }
+  return {
+    fronts: multi ? hcCombos(front,fg.count) : [front],
+    backs:  multi ? hcCombos(back,bg.count) : [back]
+  };
+}
+function hcBetCount(item){
+  const {fronts,backs}=hcItemBets(item);
+  return fronts.length*backs.length;
+}
+function hcLookup(item){
+  const h=HIST&&HIST[item.type];
+  if(!h) return null;
+  const {fronts,backs}=hcItemBets(item);
+  for(const f of fronts){
+    for(const b of backs){
+      const k=hcKeyAll(f,b);
+      if(h.first.has(k)) return {lv:1, issue:h.first.get(k)};
+    }
+  }
+  for(const f of fronts){
+    for(const b of backs){
+      for(let i=0;i<b.length;i++){
+        const k=hcKeySkip(f,b,i);
+        if(h.second.has(k)) return {lv:2, issue:h.second.get(k)};
+      }
+    }
+  }
+  return null;
+}
+function doDupCheck(extraNote){
+  const src=(state.view==='star') ? state.starList : state.list;
+  const list=src.filter(i=>i.type===state.type && i.mode===state.mode);
+  const res={}; let h1=0,h2=0,scanned=0,skipped=0;
+  list.forEach(it=>{
+    if(hcBetCount(it)>20000){ skipped++; return; }
+    scanned++;
+    const r=hcLookup(it);
+    if(r){ res[it.id]=r; if(r.lv===1) h1++; else h2++; }
+  });
+  dupMark=res;
+  hcOpen=true;
+  renderList();
+  const h=HIST&&HIST[state.type];
+  const tail=h ? ('（历史 '+h.count+' 期，至第 '+h.last+' 期）'+(extraNote?' · '+extraNote:'')) : '';
+  if(!scanned){ toast(skipped?'记录注数过多，已跳过':'当前没有可查重的记录'); return; }
+  if(h1||h2){
+    const parts=[];
+    if(h1) parts.push(h1+' 条一等');
+    if(h2) parts.push(h2+' 条二等');
+    toast('⚠️ '+scanned+' 条记录中，'+parts.join('、')+'与历史开奖号重复'+tail);
+  }else{
+    toast('✅ '+scanned+' 条记录，无历史一等/二等重号'+tail);
+  }
+}
+function hcOn(){ return hcOpen && Object.keys(dupMark).length>0; }
+function hcClose(){
+  dupMark={};
+  hcOpen=false;
+  renderList();
+  toast('已关闭查重标记');
+}
+async function hcRun(){
+  if(hcBusy) return;
+  hcBusy=true;
+  try{
+    await hcLoad();
+  }catch(e){
+    hcBusy=false;
+    toast('历史开奖数据缺失，请重新安装');
+    return;
+  }
+  hcBusy=false;
+  doDupCheck();
+  // 每天最多联网检查一次；失败静默，明天再试
+  hcUpdate().then(n=>{
+    if(n>0) doDupCheck('刚补了 '+n+' 期新开奖');
+  }).catch(()=>{});
+}
+function hcToggle(){
+  if(hcOn()) { hcClose(); return; }
+  hcRun();
+}
+
+
 // —— 单注奖级判定 ——
 function lvSsq(r, b, hasFy){                 // r=红球命中数, b=蓝球是否命中, hasFy=本期有福运奖
   if(r===6 && b) return 1;
@@ -1423,6 +1663,14 @@ function renderList(){
           : money;
         div.appendChild(bd);
       }
+    }
+    // 6.8：历史重号角标（只在点过「查重」后出现）
+    if(dupMark[item.id]){
+      const dm = dupMark[item.id];
+      const hb = document.createElement('div');
+      hb.className = 'hbadge';
+      hb.textContent = (dm.lv===1?'一等重号 ':'二等重号 ') + '第' + dm.issue + '期';
+      div.appendChild(hb);
     }
     sc.appendChild(sal); sc.appendChild(sar); sc.appendChild(div); frag.appendChild(sc);
   });
@@ -1840,6 +2088,26 @@ btnConfirm.onclick = () => {
   }
 };
 cp.onclick=copyRecords;
+// 6.8：双击页头标题＝查重开关（只认标题左/中 70%，右侧留给核对，避免误触）
+(function bindHcEntry(){
+  const el=$('ht');
+  if(!el) return;
+  let lastT=0,lastX=0,lastY=0;
+  el.addEventListener('click', e=>{
+    const r=el.getBoundingClientRect();
+    if(!r.width) return;
+    if((e.clientX-r.left)/r.width > 0.7) return;   // 右侧 30% 不响应
+    const now=Date.now();
+    if(now-lastT<=320 && Math.abs(e.clientX-lastX)<24 && Math.abs(e.clientY-lastY)<24){
+      lastT=0;
+      el.classList.add('htap');
+      setTimeout(()=>el.classList.remove('htap'),130);
+      hcToggle();
+      return;
+    }
+    lastT=now; lastX=e.clientX; lastY=e.clientY;
+  });
+})();
 
 $('cb').onclick=()=>{
   const isStar = state.view === 'star';
@@ -2201,3 +2469,8 @@ galTrack.addEventListener('touchcancel', () => {
 /* 👆 插入结束 👆 */
 </script>
 </body></html>
+
+
+
+
+
