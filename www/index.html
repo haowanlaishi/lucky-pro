@@ -220,8 +220,19 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .nb.qb{border-color:#e6d3a3;color:#b07d1a}
 .nb-lock{position:absolute;top:-2px;right:-2px;font-size:10px;color:#ffd700;text-shadow:0 0 2px #000;pointer-events:none;z-index:2;}
 .ng.qbg{grid-template-columns:repeat(5,1fr)}
-.btns{position:fixed;bottom:calc(10px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:flex;gap:12px;width:90%;max-width:380px;z-index:999;transition:transform 0.3s cubic-bezier(0.25,0.8,0.25,1);}
-.btns.hide-bar{transform:translate(-50%,400%) !important;}
+.btns{position:fixed;bottom:calc(10px + env(safe-area-inset-bottom));left:0;right:0;height:104px;z-index:999;pointer-events:none;}
+.btns.hide-bar{display:none;}
+/* 6.9.2：两侧对开折叠（把手从各自边缘长出/缩回） */
+.btns>.btn{position:absolute;bottom:0;display:block;flex:none;padding:0;overflow:hidden;pointer-events:auto;border-radius:30px;height:50px;width:calc(50% - 22px);box-sizing:border-box;
+  transition:width .3s cubic-bezier(.32,1.05,.66,1),height .3s cubic-bezier(.32,1.05,.66,1),left .3s cubic-bezier(.32,1.05,.66,1),right .3s cubic-bezier(.32,1.05,.66,1),border-radius .3s ease,background .2s ease,box-shadow .3s ease;}
+.btns #rb{left:16px;}
+.btns #cf{right:16px;}
+.btns>.btn>.lbl{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;white-space:nowrap;font-size:16px;font-weight:bold;line-height:1;transition:opacity .18s ease;}
+.btns>.btn .lbl-mini{writing-mode:vertical-rl;text-orientation:upright;font-size:12px;letter-spacing:2px;opacity:0;transition-delay:0s;}
+.btns.collapsed .lbl-full{opacity:0;transition-delay:0s;}
+.btns.collapsed .lbl-mini{opacity:1;transition-delay:.12s;}
+.btns.collapsed #rb{left:0;width:34px;height:88px;border-radius:0 16px 16px 0;background:rgba(255,255,255,.94);border:1px solid rgba(120,110,95,.16);border-left:none;color:var(--text-sub);box-shadow:2px 4px 14px rgba(90,80,60,.10);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);}
+.btns.collapsed #cf{right:0;width:42px;height:104px;border-radius:16px 0 0 16px;background:linear-gradient(135deg,#f4a261,#e76f51);border:none;color:#fff;box-shadow:-2px 4px 16px rgba(231,111,81,.35);}
 .btn{flex:1;border:none;border-radius:30px;padding:15px 0;font-size:16px;font-weight:bold;cursor:pointer;transition:all .2s;display:flex;align-items:center;justify-content:center;gap:6px;}
 .btn.br{background:var(--glass-btn-strong);color:var(--text-main);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:0 8px 20px var(--shadow);border:1px solid rgba(255,255,255,0.4);}
 .btn.bs{background:linear-gradient(135deg,#f4a261,#e76f51);color:#fff;box-shadow:0 6px 15px rgba(231,111,81,0.4);}
@@ -367,7 +378,7 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
   <div class="hp" id="hp"><div class="hh"><div class="ht" id="ht">选号记录</div><button class="ck" id="ck">核对</button><button class="cp" id="cp">复制</button><div class="ta" id="ta" style="display:none;">总计 <span id="tv">0</span> 元</div><button class="cb" id="cb">清空</button></div><div class="hl" id="hl"></div></div>
   <div class="panel" id="mp"><div class="rd" id="rd"></div><div class="ra" id="ra"></div><div class="qp" id="qp" style="display:none"></div><div class="pr" id="pr"></div><div class="hot" id="hotw"></div><div class="pa" id="pa"></div></div>
 </div>
-<div class="btns" id="bottom-btns"><button class="btn br" id="rb">🎲 机选填满</button><button class="btn bs" id="cf">✅ 确认选号</button></div>
+<div class="btns collapsed" id="bottom-btns"><button class="btn br" id="rb"><span class="lbl lbl-full">🎲 机选填满</span><span class="lbl lbl-mini">🎲 机选</span></button><button class="btn bs" id="cf"><span class="lbl lbl-full">✅ 确认选号</span><span class="lbl lbl-mini">✅ 确认</span></button></div>
 <div class="toast" id="toast">提示</div>
 <!-- 6.9：遗漏 / 走势「全看」弹层 -->
 <div class="hsh-ov" id="hshOv"><div class="hsh" id="hsh">
@@ -1416,7 +1427,7 @@ function hotItems(){
 }
 function hotWinHTML(sum){
   const arr = sum ? HOT_WINS_SUM : HOT_WINS;
-  const hi = hotWin>0 ? hotWin : 100;      // 摘要选了「全部」时，走势页按 100 期画并亮 100
+  const hi = sum ? hotWin : (hotWin>0 ? hotWin : 100);   // 摘要按真实选择高亮；走势页把「全部」映射成 100
   return arr.map(w=>'<span class="'+(w===hi?'on':'')+'" data-w="'+w+'">'+(w||'全部')+'</span>').join('');
 }
 function hotChipHTML(){
@@ -2287,6 +2298,7 @@ hb.onclick = (e) => {
       hb.classList.remove('active');
       mp.classList.remove('hidden');
       document.getElementById('bottom-btns').style.display='flex';
+      btnsCollapse();
       updateAppendBtn();
       if (state.type !== 'qxc') {
         requestAnimationFrame(() => { requestAnimationFrame(() => { renderPreviewArea(LOT[state.type]); renderNormalSelectGrid(LOT[state.type]); }); });
@@ -2322,7 +2334,7 @@ document.querySelectorAll('.tab').forEach(tab=>{
     render(); renderList(); updateBadge();
     hp.classList.remove('show'); hp.classList.remove('closing'); hp.style.animation = '';
     hb.classList.remove('active'); mp.classList.remove('hidden');
-    document.getElementById('bottom-btns').style.display='flex'; updateAppendBtn();
+    document.getElementById('bottom-btns').style.display='flex'; btnsCollapse(); updateAppendBtn();
   };
 });
 document.querySelectorAll('.mb').forEach(btn=>{
@@ -2368,6 +2380,35 @@ document.querySelectorAll('.mb').forEach(btn=>{
     if (hp.classList.contains('show')) renderList();
   };
 });
+/* 6.9.1：贴边折叠把手控制 */
+function btnsEl(){ return document.getElementById('bottom-btns'); }
+function btnsCollapsed(){ const b=btnsEl(); return !!b && b.classList.contains('collapsed'); }
+function btnsExpand(){ const b=btnsEl(); if(b) b.classList.remove('collapsed'); }
+function btnsCollapse(){ const b=btnsEl(); if(b) b.classList.add('collapsed'); }
+let btnsExpandAt = 0;   // 刚由折叠展开的时刻，用于吃掉紧随其后的 click/touchend
+function btnsJustExpanded(){ return Date.now() - btnsExpandAt < 450; }
+(function bindBtnsFold(){
+  const b = btnsEl(); if(!b) return;
+  // 折叠态：点任一把手 → 两个一起展开（拦在捕获阶段，避免触发机选/确认）
+  ['touchstart','mousedown'].forEach(ev=>{
+    b.addEventListener(ev, e=>{
+      if(!btnsCollapsed()) return;
+      e.preventDefault(); e.stopPropagation();
+      btnsExpandAt = Date.now();
+      btnsExpand();
+    }, {capture:true, passive:false});
+  });
+  // 点空白处收起
+  ['touchstart','mousedown'].forEach(ev=>{
+    document.addEventListener(ev, e=>{
+      if(btnsCollapsed()) return;
+      const t = e.target;
+      if(t && t.closest && t.closest('#bottom-btns,button,.nb,.tab,.mb,.hb,.ap,.hchip,.hmore,.cel,input,textarea,.hl,.hsh,.ck,.cp,.cb,li')) return;
+      btnsCollapse();
+    }, {passive:true});
+  });
+})();
+
 const btnRandom = $('rb');
 let rbTimer = null;
 let rbColorTimer = null;
@@ -2419,6 +2460,8 @@ btnRandom.addEventListener('touchend', (e) => {
   clearTimeout(rbColorTimer);
   btnRandom.classList.remove('pressing');
   btnRandom.style.background = '';
+  if (btnsCollapsed()) { e.preventDefault(); btnsExpand(); return; }
+  if (btnsJustExpanded()) { e.preventDefault(); return; }
   if (!rbIsLongPress) {
     e.preventDefault();     
     randomFill(); 
@@ -2427,6 +2470,8 @@ btnRandom.addEventListener('touchend', (e) => {
 
 // 6.1：桌面/无触摸环境下按钮点不动，补一个鼠标入口；触屏上 touchend 已 preventDefault，不会重复触发
 btnRandom.addEventListener('click', () => {
+  if (btnsCollapsed()) { btnsExpand(); return; }
+  if (btnsJustExpanded()) return;
   if ('ontouchstart' in window) return;
   randomFill();
 });
@@ -2437,6 +2482,8 @@ btnConfirm.addEventListener('touchend', () => { btnConfirm.classList.remove('pre
 btnConfirm.addEventListener('touchcancel', () => { btnConfirm.classList.remove('pressing'); }, {passive: true});
 
 btnConfirm.onclick = () => {
+  if (btnsCollapsed()) { btnsExpand(); return; }
+  if (btnsJustExpanded()) return;
   const beforeCount = state.list.length;
   confirmSel();
   if (state.list.length > beforeCount) {
@@ -2445,6 +2492,7 @@ btnConfirm.onclick = () => {
     void btnConfirm.offsetWidth;
     btnConfirm.classList.add('flash');
     setTimeout(() => btnConfirm.classList.remove('flash'), 400);
+    setTimeout(() => btnsCollapse(), 300);   // 6.9.1：确认成功后自动收回折叠态
   }
 };
 cp.onclick=copyRecords;
@@ -2496,18 +2544,13 @@ scrollContainer.addEventListener('scroll', () => {
     return;
   }
   if (st > lastScrollTop && st > 50) {
-    bottomBtns.classList.add('hide-bar');
+    // 6.9.1：折叠态不参与下滑隐藏；展开态下滚自动收回
+    if (!bottomBtns.classList.contains('collapsed')) { btnsCollapse(); }
     isThrottled = true;
     setTimeout(() => {
       isThrottled = false;
       lastScrollTop = scrollContainer.scrollTop;
     }, 300);  
-  } 
-  else if (st < lastScrollTop) {
-    bottomBtns.classList.remove('hide-bar');
-  }
-  if (st === 0) {
-    bottomBtns.classList.remove('hide-bar');
   }
   lastScrollTop = st <= 0 ? 0 : st;
 }, { passive: true });
