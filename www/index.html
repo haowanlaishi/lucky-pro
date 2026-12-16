@@ -356,6 +356,70 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .hsh-note{font-size:12px;color:var(--text-light);text-align:center;padding:26px 10px;line-height:1.7}
 .hsh-bd canvas{display:block;flex-shrink:0}
 
+/* ===== 6.10：开奖详情浮层 ===== */
+.dj-ov{position:fixed;inset:0;background:rgba(0,0,0,.18);z-index:1200;opacity:0;pointer-events:none;transition:opacity .22s ease}
+.dj-ov.on{opacity:1;pointer-events:auto}
+.dj-sheet{position:fixed;left:0;right:0;top:0;z-index:1201;background:var(--bg-page);border-radius:0 0 22px 22px;box-shadow:0 18px 40px rgba(30,40,60,.18);max-height:86vh;display:flex;flex-direction:column;transform:translateY(-100%);visibility:hidden;transition:transform .26s cubic-bezier(.22,.8,.25,1),visibility .26s}
+.dj-sheet.on{transform:translateY(0);visibility:visible}
+.dj-hd{display:flex;align-items:center;justify-content:space-between;padding:calc(14px + env(safe-area-inset-top)) 16px 10px;flex-shrink:0}
+.dj-tt{font-size:15px;font-weight:800}
+.dj-x{width:26px;height:26px;border-radius:50%;background:var(--bg-input);color:var(--text-sub);display:flex;align-items:center;justify-content:center;font-size:13px;cursor:pointer}
+.dj-bd{overflow-y:auto;-webkit-overflow-scrolling:touch;flex:1;min-height:0;padding:0 12px calc(16px + env(safe-area-inset-bottom))}
+.dj-card{background:var(--bg-card);border-radius:16px;padding:12px 12px 10px;box-shadow:0 2px 10px rgba(30,40,60,.05);margin-bottom:8px}
+.dj-ch{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.dj-cn{font-size:15px;font-weight:800}
+.dj-ci{font-size:12px;color:var(--text-sub)}
+.dj-cd{font-size:12px;color:var(--text-light);margin-left:auto}
+.dj-nav{display:flex;align-items:center;gap:10px;margin-left:10px;color:var(--text-sub);font-size:17px;line-height:1}
+.dj-nav i{font-style:normal;transition:opacity .15s}
+.dj-nav i.off{opacity:.22;pointer-events:none}
+.dj-balls{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:2px 0 12px}
+.dj-b{width:31px;height:31px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:13px;flex:none}
+.dj-b.r{background:#e63946}.dj-b.b{background:#0077b6}.dj-b.o{background:#f8961e}
+.dj-b.qf{background:#2d2d6b}.dj-b.qb{background:#d4a037}
+.dj-sep{width:1px;height:20px;background:var(--border);margin:0 4px;flex:none}
+.dj-kv{display:flex;gap:10px;margin-bottom:10px}
+.dj-kv div{flex:1;background:var(--bg-input);border-radius:10px;padding:8px 10px}
+.dj-kv em{display:block;font-style:normal;font-size:11px;color:var(--text-light);margin-bottom:2px}
+.dj-kv b{font-size:14px}
+.dj-tbl{width:100%;border-collapse:collapse;font-size:12px;margin-top:2px}
+.dj-tbl th{font-weight:600;color:var(--text-light);font-size:11px;text-align:right;padding:4px 0;border-bottom:1px solid var(--border)}
+.dj-tbl th:first-child,.dj-tbl td:first-child{text-align:left}
+.dj-tbl td{padding:5px 0;border-bottom:1px solid var(--border);text-align:right;color:var(--text-main)}
+.dj-tbl tr:last-child td{border-bottom:none}
+.dj-tbl td.djlv{color:var(--text-sub)}
+.dj-tbl td.hj{color:#c1121f;font-weight:700}
+.dj-tbl tr.dj-nob td{border-bottom:none}
+.dj-tbl tr.dj-add td{color:#d65a5f;font-weight:700;font-size:11px;padding-top:2px}
+.dj-tbl tr.dj-add td:first-child{color:var(--text-sub);font-weight:400}
+.dj-tbl td.djna{color:var(--text-light) !important;font-weight:400 !important}
+.dj-tbl tr.dj-add2 td{color:var(--text-sub);font-size:11px;padding-top:2px}
+.dj-tbl tr.dj-add td:first-child,.dj-tbl tr.dj-add2 td:first-child{padding-left:12px}
+.dj-row{display:flex;gap:10px;font-size:12px;color:var(--text-sub);margin-top:9px;line-height:1.5}
+.dj-row i{font-style:normal;color:var(--text-light);flex:none;width:60px}
+.dj-ft{font-size:11px;color:var(--text-light);margin-top:8px}
+.dj-fold{display:flex;align-items:center;gap:8px;background:var(--bg-card);border-radius:14px;padding:11px 12px;box-shadow:0 2px 8px rgba(30,40,60,.04);margin-bottom:8px;cursor:pointer}
+.dj-fold .fn{font-size:13px;font-weight:700;flex:none}
+.dj-fold .fi{font-size:11px;color:var(--text-light);flex:none}
+.dj-fold .fb{display:flex;gap:4px;margin-left:auto;align-items:center}
+.dj-fold .fb .s{width:19px;height:19px;border-radius:50%;color:#fff;font-size:10px;display:flex;align-items:center;justify-content:center;font-weight:700;flex:none}
+.dj-fold .fb .s.r{background:#e63946}.dj-fold .fb .s.b{background:#0077b6}.dj-fold .fb .s.o{background:#f8961e}
+.dj-fold .fb .s.qf{background:#2d2d6b}.dj-fold .fb .s.qb{background:#d4a037}
+.dj-fold .arw{color:var(--text-light);font-size:12px;margin-left:2px}
+.dj-empty{font-size:12px;color:var(--text-light);text-align:center;padding:20px 8px;line-height:1.7}
+.dj-lock .app-scroll{overflow:hidden !important}
+.kjago{font-size:11px;color:var(--text-light);text-align:right;margin-top:4px}
+.kjstat{display:none;font-size:11px;line-height:1.45;color:#b07d1a;padding:0 2px 8px}
+.kjstat.show{display:block}
+@media (prefers-color-scheme: dark){
+  .dj-tbl td.hj{color:#ff6f6f}
+  .dj-tbl tr.dj-add td{color:#ff9a9a}
+  .dj-tbl tr.dj-add2 td{color:#98989d}
+  .kjstat{color:#d4a037}
+  .dj-ov{background:rgba(0,0,0,.42)}
+  .dj-card,.dj-fold{box-shadow:0 2px 10px rgba(0,0,0,.32)}
+}
+
 </style></head>
 <body>
 <div class="app-scroll">
@@ -378,7 +442,7 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
     <div class="tabs"><div class="tab active" data-type="ssq">双色球</div><div class="tab" data-type="dlt">大乐透</div><div class="tab" data-type="qxc">七星彩</div></div>
     <div class="ab"><div class="ms"><button class="mb active" data-mode="single">单式</button><button class="mb" data-mode="multi">复式</button></div><button class="ap" id="ap"><span class="c">✓</span><span>追加</span></button><div class="dv"></div><button class="hb" id="hb">记录 <span class="badge" id="badge">0</span></button></div>
   </div>
-  <div class="hp" id="hp"><div class="hh"><div class="ht" id="ht">选号记录</div><button class="ck" id="ck">核对</button><button class="cp" id="cp">复制</button><div class="ta" id="ta" style="display:none;">总计 <span id="tv">0</span> 元</div><button class="cb" id="cb">清空</button></div><div class="hl" id="hl"></div></div>
+  <div class="hp" id="hp"><div class="hh"><div class="ht" id="ht">选号记录</div><button class="ck" id="ck">核对</button><button class="cp" id="cp">复制</button><div class="ta" id="ta" style="display:none;">总计 <span id="tv">0</span> 元</div><button class="cb" id="cb">清空</button></div><div class="kjstat" id="kjstat"></div><div class="hl" id="hl"></div></div>
   <div class="panel" id="mp"><div class="rd" id="rd"></div><div class="ra" id="ra"></div><div class="qp" id="qp" style="display:none"></div><div class="pr" id="pr"></div><div class="hot" id="hotw"></div><div class="pa" id="pa"></div></div>
 </div>
 <div class="btns collapsed" id="bottom-btns"><button class="btn br" id="rb"><span class="lbl lbl-full">🎲 机选填满</span><span class="lbl lbl-mini">🎲 机选</span></button><button class="btn bs" id="cf"><span class="lbl lbl-full">✅ 确认选号</span><span class="lbl lbl-mini">✅ 确认</span></button></div>
@@ -965,6 +1029,16 @@ window.copyToOther = item => {
 /* ===== 6.3：联网核对中奖（仅在 Capacitor 原生环境生效，浏览器内不出现入口） ===== */
 let kj = null;        // {draw, per, sum, view, mode}
 let kjAll = null;     // 6.5：{list:[最近10期], idx:当前选中下标}
+let kjTs = 0;         // 6.10：这批开奖数据是哪一刻拿到的，用来写「更新于 x 分钟前」
+let kjStat = null;    // 6.10：核对没成时列表顶部那一行提示 {type, text}
+function kjStatSet(type, text){
+  kjStat = text ? { type:type, text:text } : null;
+  const el = $('kjstat');
+  if(!el) return;
+  const on = !!text && type === state.type;
+  el.textContent = on ? text : '';
+  el.classList.toggle('show', on);
+}
 let kjBusy = false;
 
 const LV_SSQ = ['','一等奖','二等奖','三等奖','四等奖','五等奖','六等奖','福运奖'];
@@ -1925,6 +1999,7 @@ function kjApply(idx, list, withToast){
   kj = { draw: draw, per: per, sum: sum, money: total, noLevel: !hasLevel,
          idx: idx, isLatest: idx === 0,
          view: state.view, mode: state.mode,
+         ts: kjTs || (kj && kj.ts) || Date.now(),
          warn: (idx === 0) ? drawWindow(state.type, Date.now()) : null };
   renderList();
   if(!withToast) return;
@@ -1977,15 +2052,37 @@ async function doCheck(){
   kjBusy = true;
   if(btn){ btn.classList.add('busy'); btn.textContent = '核对中'; }
   try{
-    const draws = await kjFetch(state.type);
-    const list10 = Array.isArray(draws) ? draws : [draws];
-    if(!list10.length || !(list10[0].front||[]).length){ toast('本期开奖数据还没发布，请稍后再试'); return; }
+    // 6.10：和详情面板共用同一份缓存，5 分钟内不重复联网
+    const got = await djFetchType(state.type);
+    if(!got || !got.list || !got.list.length){
+      kjStatSet(state.type, '联网失败，稍后再点核对');
+      toast('取开奖数据失败，请稍后重试');
+      renderList();
+      return;
+    }
+    const list10 = got.list;
+    if(!(list10[0].front||[]).length){
+      kjStatSet(state.type, '第 ' + list10[0].issue + ' 期开奖数据还没发布，稍后再点核对');
+      toast('本期开奖数据还没发布，请稍后再试');
+      renderList();
+      return;
+    }
     // 每次核对都回到最新一期
     kjAll = { list: list10, idx: 0 };
+    kjTs = got.ts;
+    // 接口最新一期比历史文件里的还旧：说明本期还没更新出来
+    const hl = HIST && HIST[state.type] && HIST[state.type].last;
+    if(hl && Number(list10[0].issue) < Number(hl)){
+      kjStatSet(state.type, '第 ' + hl + ' 期开奖数据还没发布，现在显示第 ' + list10[0].issue + ' 期');
+    }else{
+      kjStat = null;
+    }
     kjApply(0, list, true);
     maybeWinFeedback();   // 6.6：中奖分档震动（切期号查看不触发）
   }catch(e){
+    kjStatSet(state.type, '联网失败，稍后再点核对');
     toast('取开奖数据失败，请稍后重试');
+    renderList();
   }finally{
     kjBusy = false;
     if(btn){ btn.classList.remove('busy'); btn.textContent = '核对'; }
@@ -2070,6 +2167,10 @@ function buildKjCard(){
     res.textContent = resTxt;
     wrap.appendChild(res);
   }
+  // 6.10：时效小字，右对齐；只在画卡的这一刻算一次
+  const agoEl = document.createElement('div'); agoEl.className = 'kjago';
+  agoEl.textContent = djAgo(kj.ts);
+  wrap.appendChild(agoEl);
   return wrap;
 }
 
@@ -2082,6 +2183,12 @@ function renderList(){
     el.style.transform = '';
   });
   ht.innerText = LOT[state.type].name + (isStar ? '选号收藏' : '选号记录');
+  const stEl = $('kjstat');
+  if(stEl){
+    const on = !!kjStat && kjStat.type === state.type;
+    stEl.textContent = on ? kjStat.text : '';
+    stEl.classList.toggle('show', on);
+  }
   updateBadge(); updateAppendBtn(); cp.classList.toggle('show',d.length>0);
   const ckBtn = $('ck');
   if(ckBtn) ckBtn.classList.toggle('show', hasNativeHttp() && d.length>0);
@@ -2723,6 +2830,336 @@ document.getElementById('ctx-menu').addEventListener('contextmenu', (e) => {
   e.stopPropagation();
 }, { passive: false });
 
+/* ===== 6.10：开奖详情浮层（选号页顶部下拉 60px 松手展开） ===== */
+const DJ_TTL_WINDOW = 60000;     // 开奖窗口内 60 秒
+const DJ_TTL_IDLE   = 300000;    // 窗口外 5 分钟
+const DJ_BACKOFF    = 30000;     // 失败后 30 秒内不再自动重试
+const DJ_PULL       = 60;
+
+const DJ = { open:false, type:'ssq', idx:0, cache:{}, failAt:{}, busy:{}, tried:{}, histList:{}, histReady:false };
+
+function djInWindow(ts){
+  const d = new Date(ts), m = d.getHours()*60 + d.getMinutes();
+  return m >= 20*60+30 && m <= 23*60+30;
+}
+function djTtl(){ return djInWindow(Date.now()) ? DJ_TTL_WINDOW : DJ_TTL_IDLE; }
+
+// 时效文案：只在打开那一刻算一次，不自动刷新
+function djAgo(ts){
+  if(!ts) return '尚未联网';
+  const s = (Date.now() - ts) / 1000;
+  if(s < 60) return '刚刚更新';
+  const m = Math.floor(s/60);
+  if(m < 60) return '更新于 ' + m + ' 分钟前';
+  const h = Math.floor(m/60);
+  if(h < 24) return '更新于 ' + h + ' 小时前';
+  return '更新于 ' + Math.floor(h/24) + ' 天前';
+}
+
+// hist.txt 兜底：只有期号与号码，销售 / 奖池 / 奖级没有
+async function djEnsureHist(){
+  if(DJ.histReady) return;
+  DJ.histReady = true;
+  try{
+    const h = await hcLoad();
+    ['ssq','dlt','qxc'].forEach(t=>{
+      const it = h && h[t];
+      if(!it || !it.draws || !it.draws.length) return;
+      DJ.histList[t] = it.draws.slice(-10).reverse().map(r=>({
+        type:t, issue:r.issue, date:'', front:r.front.slice(), back:r.back.slice()
+      }));
+    });
+  }catch(e){}
+}
+
+function djData(type){
+  const c = DJ.cache[type];
+  if(c) return { list:c.list, ts:c.ts };
+  if(DJ.histList[type]) return { list:DJ.histList[type], ts:0 };
+  return { list:[], ts:0 };
+}
+
+// 过期才拉；失败 30 秒内不再自动重试；不设次数上限、不做冷却提示
+async function djFetchType(type){
+  const c = DJ.cache[type];
+  const now = Date.now();
+  if(c && now - c.ts < djTtl()) return c;
+  if(now - (DJ.failAt[type]||0) < DJ_BACKOFF) return c || null;
+  if(DJ.busy[type]) return c || null;
+  if(!hasNativeHttp()) return c || null;
+  DJ.busy[type] = true;
+  DJ.tried[type] = true;
+  try{
+    const arr = await kjFetch(type);
+    if(!arr || !arr.length) throw new Error('empty');
+    DJ.cache[type] = { list:arr, ts:Date.now() };
+    DJ.failAt[type] = 0;
+    return DJ.cache[type];
+  }catch(e){
+    DJ.failAt[type] = Date.now();
+    return DJ.cache[type] || null;
+  }finally{
+    DJ.busy[type] = false;
+  }
+}
+
+function djInt(v){
+  const n = kjNum(v);
+  return n ? n.toLocaleString('en-US') : '—';
+}
+function djDeadline(s){
+  const m = String(s||'').match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if(!m) return '';
+  const dt = new Date(+m[1], +m[2]-1, +m[3]);
+  dt.setDate(dt.getDate() + 60);      // 开奖日 + 60 天
+  const p = n => (n<10?'0':'') + n;
+  return dt.getFullYear() + '-' + p(dt.getMonth()+1) + '-' + p(dt.getDate());
+}
+function djRow(lbl, val){  const el = document.createElement('div'); el.className = 'dj-row';
+  const i = document.createElement('i'); i.textContent = lbl;
+  const s = document.createElement('span'); s.textContent = val;
+  el.appendChild(i); el.appendChild(s);
+  return el;
+}
+
+// 球色跟记录页保持一套：red/blue/orange 对应短类名，七星彩直接 qf/qb
+function djColorCls(c){
+  return c === 'red' ? 'r' : (c === 'blue' ? 'b' : (c === 'orange' ? 'o' : c));
+}
+
+function djCard(d, ts, total){
+  const type = d.type;
+  const card = document.createElement('div'); card.className = 'dj-card';
+
+  const hd = document.createElement('div'); hd.className = 'dj-ch';
+  hd.appendChild(Object.assign(document.createElement('span'), { className:'dj-cn', textContent:LOT[type].name }));
+  hd.appendChild(Object.assign(document.createElement('span'), { className:'dj-ci', textContent:'第 ' + d.issue + ' 期' }));
+  hd.appendChild(Object.assign(document.createElement('span'), { className:'dj-cd', textContent:d.date || '' }));
+  const nav = document.createElement('div'); nav.className = 'dj-nav';
+  const prev = document.createElement('i'); prev.textContent = '‹';
+  const next = document.createElement('i'); next.textContent = '›';
+  prev.classList.toggle('off', DJ.idx >= total - 1);   // ‹ 更早一期
+  next.classList.toggle('off', DJ.idx <= 0);           // › 更新一期
+  prev.onclick = () => { if(DJ.idx < total - 1){ DJ.idx++; djBody(); } };
+  next.onclick = () => { if(DJ.idx > 0){ DJ.idx--; djBody(); } };
+  nav.appendChild(prev); nav.appendChild(next);
+  hd.appendChild(nav);
+  card.appendChild(hd);
+
+  const fc = djColorCls(LOT[type].groups[0].colorClass), bc = djColorCls(LOT[type].groups[1].colorClass);
+  const balls = document.createElement('div'); balls.className = 'dj-balls';
+  (d.front||[]).forEach(n=>{
+    const b = document.createElement('div'); b.className = 'dj-b ' + fc;
+    b.textContent = (type === 'qxc') ? String(n) : pad2(n);
+    balls.appendChild(b);
+  });
+  const sep = document.createElement('div'); sep.className = 'dj-sep'; balls.appendChild(sep);
+  (d.back||[]).forEach(n=>{
+    const b = document.createElement('div'); b.className = 'dj-b ' + bc;
+    b.textContent = pad2(n);
+    balls.appendChild(b);
+  });
+  card.appendChild(balls);
+
+  const kv = document.createElement('div'); kv.className = 'dj-kv';
+  kv.innerHTML = '<div><em>全国销售</em><b>' + kjShort(d.sales) + '</b></div>'
+               + '<div><em>奖池滚存</em><b>' + kjShort(d.pool) + '</b></div>';
+  card.appendChild(kv);
+
+  // 奖级全列：接口有几档列几档，缺的用 — 占位
+  const order = (type === 'dlt') ? LV_DLT : (type === 'qxc' ? LV_QXC : LV_SSQ);
+  const lvMap = {};
+  (d.levels||[]).forEach(l => { lvMap[l.name] = l; });
+  const rows = order.slice(1).filter(Boolean).map(nm => ({ nm:nm, l:lvMap[nm] || null }));
+  (d.levels||[]).forEach(l => { if(order.indexOf(l.name) < 0) rows.push({ nm:l.name, l:l }); });
+
+  const isDlt = (type === 'dlt');
+  const tbl = document.createElement('table'); tbl.className = 'dj-tbl';
+  let html = '<tr><th>奖级</th><th>注数</th><th>单注奖金</th></tr>';
+  rows.forEach((r, i)=>{
+    const l = r.l, hi = (i === 0 && l) ? 'hj' : '';
+    const c = l ? djInt(l.count) : '—', mo = l ? djInt(l.money) : '—';
+    // 大乐透一、二等奖下面挂一行追加；追加 0 注也留着，金额写 —
+    const hasAdd = isDlt && i < 2;
+    html += '<tr' + (hasAdd ? ' class="dj-nob"' : '') + '><td class="djlv">' + r.nm + '</td>'
+         +  '<td class="' + hi + '">' + c + '</td>'
+         +  '<td class="' + hi + '">' + mo + '</td></tr>';
+    if(hasAdd){
+      const ac = l ? String(kjNum(l.add) || 0) : '—';
+      const am = (l && kjNum(l.addMoney)) ? djInt(l.addMoney) : '—';
+      const nac = (ac === '—') ? ' class="djna"' : '', nam = (am === '—') ? ' class="djna"' : '';
+      html += '<tr class="' + (i === 0 ? 'dj-add' : 'dj-add2') + '"><td>追加</td><td' + nac + '>' + ac + '</td><td' + nam + '>' + am + '</td></tr>';
+    }
+  });
+  tbl.innerHTML = html;
+  card.appendChild(tbl);
+
+  // 一等奖出自：双色球接口直接给；体彩要解析公告 PDF，异步补，拿不到就整行不显示
+  if(d.firstFrom){
+    card.appendChild(djRow('一等奖出自', d.firstFrom));
+  }else if(d.pdf){
+    const row = djRow('一等奖出自', '');
+    row.style.display = 'none';
+    card.appendChild(row);
+    kjPdfFirstFrom(d).then(t=>{
+      if(t){ row.lastChild.textContent = t; row.style.display = ''; }
+      else { row.remove(); }
+    });
+  }
+  const dl = d.date ? djDeadline(d.date) : '';
+  if(dl) card.appendChild(djRow('兑奖截止', dl));
+
+  const ft = document.createElement('div'); ft.className = 'dj-ft';
+  ft.textContent = ts ? djAgo(ts) : '尚未联网，联网后可看销售、奖池与奖级明细';
+  card.appendChild(ft);
+  return card;
+}
+
+function djFold(type){
+  const el = document.createElement('div'); el.className = 'dj-fold';
+  const d = (DJ.cache[type] ? DJ.cache[type].list[0] : (DJ.histList[type] || [])[0]);
+  el.appendChild(Object.assign(document.createElement('span'), { className:'fn', textContent:LOT[type].name }));
+  if(d){
+    el.appendChild(Object.assign(document.createElement('span'), { className:'fi', textContent:'第 ' + d.issue + ' 期' }));
+    const fb = document.createElement('span'); fb.className = 'fb';
+    const fc = djColorCls(LOT[type].groups[0].colorClass), bc = djColorCls(LOT[type].groups[1].colorClass);
+    (d.front||[]).forEach(n=>{
+      const s = document.createElement('span'); s.className = 's ' + fc;
+      s.textContent = (type === 'qxc') ? String(n) : pad2(n);
+      fb.appendChild(s);
+    });
+    (d.back||[]).forEach(n=>{
+      const s = document.createElement('span'); s.className = 's ' + bc; s.textContent = pad2(n);
+      fb.appendChild(s);
+    });
+    el.appendChild(fb);
+  }else{
+    el.appendChild(Object.assign(document.createElement('span'), { className:'fi', textContent:'暂无数据' }));
+  }
+  el.appendChild(Object.assign(document.createElement('span'), { className:'arw', textContent:'⌄' }));
+  el.onclick = () => {
+    if(type === DJ.type) return;
+    DJ.type = type; DJ.idx = 0;
+    djBody();
+    djFetchType(type).then(()=>{ if(DJ.open && DJ.type === type) djBody(); });
+  };
+  return el;
+}
+
+// 详情面板顶部那行：当前彩种没拿到最新数据时说什么
+function djStatText(type, ts){
+  const c = DJ.cache[type];
+  if(!c){
+    // 还没试过联网（比如浏览器里）就不吓人，交给卡片底部的「尚未联网」
+    return DJ.tried[type] ? '联网失败，现在显示本地历史数据' : '';
+  }
+  const d0 = c.list[0] || {};
+  // 号码已出、奖级还没发：表里全是 —，得说一句
+  if((d0.front||[]).length && !djHasLevels(d0)){
+    return '第 ' + d0.issue + ' 期号码已开出，奖级明细还没发布';
+  }
+  const hl = (DJ.histList[type] && DJ.histList[type][0] && DJ.histList[type][0].issue) || '';
+  if(hl && Number(d0.issue) < Number(hl)){
+    return '第 ' + hl + ' 期开奖数据还没发布，现在显示第 ' + d0.issue + ' 期';
+  }
+  return '';
+}
+
+// 这一期到底有没有奖级明细
+function djHasLevels(d){
+  return (d.levels||[]).some(l => kjNum(l.count) > 0 || kjNum(l.money) > 0 || kjNum(l.add) > 0 || kjNum(l.addMoney) > 0);
+}
+
+function djBody(){
+  const bd = document.getElementById('djBd');
+  if(!bd) return;
+  const dd = djData(DJ.type);
+  const list = dd.list || [];
+  bd.innerHTML = '';
+  // 顶部状态行：只说「没拿到什么、现在显示的是哪期」；新鲜度交给卡片底部那行
+  const stat = djStatText(DJ.type, dd.ts);
+  if(stat){
+    const el = document.createElement('div');
+    el.className = 'kjstat show';
+    el.textContent = stat;
+    bd.appendChild(el);
+  }
+  if(!list.length){
+    const e = document.createElement('div'); e.className = 'dj-empty';
+    e.textContent = '暂无开奖数据';
+    bd.appendChild(e);
+  }else{
+    DJ.idx = Math.max(0, Math.min(DJ.idx, list.length - 1));
+    bd.appendChild(djCard(list[DJ.idx], dd.ts, list.length));
+  }
+  ['ssq','dlt','qxc'].filter(t => t !== DJ.type).forEach(t => bd.appendChild(djFold(t)));
+}
+
+let djEls = null;
+function djBuild(){
+  if(djEls) return djEls;
+  const ov = document.createElement('div'); ov.className = 'dj-ov';
+  const sh = document.createElement('div'); sh.className = 'dj-sheet';
+  sh.innerHTML = '<div class="dj-hd"><span class="dj-tt">开奖详情</span><span class="dj-x" id="djX">✕</span></div>'
+               + '<div class="dj-bd" id="djBd"></div>';
+  document.body.appendChild(ov);
+  document.body.appendChild(sh);
+  ov.onclick = djClose;
+  sh.querySelector('#djX').onclick = djClose;
+  djEls = { ov:ov, sh:sh };
+  return djEls;
+}
+
+async function djOpen(){
+  if(DJ.open) return;
+  const e = djBuild();
+  DJ.open = true;
+  DJ.type = state.type; DJ.idx = 0;
+  document.body.classList.add('dj-lock');   // 展开期间后面的选号区禁止滚动
+  e.ov.classList.add('on'); e.sh.classList.add('on');
+  await djEnsureHist();
+  if(!DJ.open) return;
+  djBody();
+  const cur = await djFetchType(DJ.type);
+  if(!DJ.open) return;
+  if(cur) djBody();
+  // 另两个彩种后台补一次，折叠行才有销售/奖级以外的真数据
+  ['ssq','dlt','qxc'].filter(t => t !== DJ.type).forEach(t=>{
+    djFetchType(t).then(()=>{ if(DJ.open) djBody(); });
+  });
+}
+
+function djClose(){
+  if(!DJ.open) return;
+  DJ.open = false;
+  document.body.classList.remove('dj-lock');
+  if(djEls){ djEls.ov.classList.remove('on'); djEls.sh.classList.remove('on'); }
+}
+
+// 手势：只在选号页（记录面板关着）、列表在最顶、下拉 60px 后松手才展开
+(function(){
+  const sc = document.querySelector('.app-scroll');
+  let sy = null, armed = false;
+  sc.addEventListener('touchstart', e=>{
+    sy = null; armed = false;
+    if(DJ.open) return;
+    if(hp.classList.contains('show')) return;
+    if(sc.scrollTop > 0) return;
+    sy = e.touches[0].clientY;
+  }, { passive:true });
+  sc.addEventListener('touchmove', e=>{
+    if(sy === null) return;
+    if(sc.scrollTop > 0){ sy = null; armed = false; return; }
+    armed = (e.touches[0].clientY - sy) >= DJ_PULL;
+  }, { passive:true });
+  sc.addEventListener('touchend', ()=>{
+    const go = armed && sy !== null;
+    sy = null; armed = false;
+    if(go && !DJ.open && !hp.classList.contains('show')) djOpen();
+  }, { passive:true });
+  sc.addEventListener('touchcancel', ()=>{ sy = null; armed = false; }, { passive:true });
+})();
+
 initState();
 render();
 updateBadge();
@@ -3007,6 +3444,7 @@ galTrack.addEventListener('touchcancel', () => {
 /* 👆 插入结束 👆 */
 </script>
 </body></html>
+
 
 
 
