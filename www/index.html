@@ -332,10 +332,12 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .hsh-tabs b{font-size:11px;font-weight:700;color:var(--text-sub);padding:3px 8px;border-radius:7px;cursor:pointer}
 .hsh-tabs b.on{background:var(--bg-card);color:var(--text-main);box-shadow:0 1px 3px var(--shadow)}
 .hsh-x{font-size:15px;color:var(--text-light);padding:0 2px;line-height:1;flex-shrink:0;cursor:pointer}
-.hsh-win{display:flex;justify-content:flex-end;gap:4px;padding:8px 0 2px;flex-shrink:0}
+.hsh-win{display:flex;justify-content:space-between;align-items:center;gap:4px;padding:8px 0 2px;flex-shrink:0}
 .hsh-win span{font-size:11px;padding:3px 8px;border-radius:9px;color:var(--text-sub);border:1px solid var(--border);line-height:1;cursor:pointer}
 .hsh-win span.on{background:var(--bg-input);color:var(--text-main);font-weight:700;border-color:transparent}
 .hsh-win span.dis{opacity:.3;cursor:default}
+.hcks,.hpills{display:flex;align-items:center;gap:5px;flex-shrink:0}
+.hcks span{font-size:10.5px;padding:3px 7px;border-radius:8px}
 .hsh-bd{overflow:auto;-webkit-overflow-scrolling:touch;flex:1;min-height:0;padding:6px 0 2px}
 .hsh-note{font-size:12px;color:var(--text-light);text-align:center;padding:26px 10px;line-height:1.7}
 .hsh-bd canvas{display:block;flex-shrink:0}
@@ -1332,8 +1334,9 @@ function hcToggle(){
 }
 
 /* ===== 6.9：遗漏冷热 + 30/50/100 期走势（选号辅助，纯本地读 hist.txt） ===== */
-const HOT_WINS=[30,50,100,0];
+const HOT_WINS=[30,50,100], HOT_WINS_SUM=[30,50,100,0];
 let hotWin=50, hotOpen=false, hotTab='miss', hotLoading=null, hotFail=false;
+let hotNoMiss=true, hotLayer=false, hotGrid=true;   // 不带遗漏数据(默认开)、遗漏分层(默认关)；内存级记忆
 const HOT_MEM={};
 
 // 论「某号码多少期没出」必须按全部历史算，窗口只影响出现次数与走势图范围
@@ -1411,8 +1414,15 @@ function hotItems(){
   }
   return {f,b,g0,g1};
 }
-function hotWinHTML(disAll){
-  return HOT_WINS.map(w=>'<span class="'+(w===hotWin?'on':'')+((disAll&&w===0)?' dis':'')+'" data-w="'+w+'">'+(w||'全部')+'</span>').join('');
+function hotWinHTML(sum){
+  const arr = sum ? HOT_WINS_SUM : HOT_WINS;
+  const hi = hotWin>0 ? hotWin : 100;      // 摘要选了「全部」时，走势页按 100 期画并亮 100
+  return arr.map(w=>'<span class="'+(w===hi?'on':'')+'" data-w="'+w+'">'+(w||'全部')+'</span>').join('');
+}
+function hotChipHTML(){
+  return '<span class="hck'+(hotNoMiss?' on':'')+'" data-k="nomiss">不带遗漏数据</span>'
+       + '<span class="hck'+(hotLayer?' on':'')+'" data-k="layer"'+(hotNoMiss?' dis':'')+'>遗漏分层</span>'
+       + '<span class="hck'+(hotGrid?' on':'')+'" data-k="grid">网格</span>';
 }
 function hotSumText(items){
   if(!items.length) return '<span style="color:var(--text-light)">未选</span>';
@@ -1433,22 +1443,19 @@ function renderHot(){
   const anySel = state.type==='qxc'
     ? (state.sel['orange'].some(v=>v!==null) || state.sel['blue'][0]!==null)
     : cfg.groups.some(g=>(state.sel[g.id]||[]).length>0);
-  if(!anySel){ box.classList.remove('show'); box.innerHTML=''; return; }
+  if(!anySel){ box.classList.remove('show'); box.innerHTML=''; return; }   // 没选号时整块不出现
   hotEnsure();
   if(hotFail){ box.classList.add('show'); box.innerHTML='<div class="hload">历史开奖数据缺失，遗漏不可用</div>'; return; }
   const d=histDraws(state.type);
   if(!d||!d.length){ box.classList.add('show'); box.innerHTML='<div class="hload">正在读取历史开奖…</div>'; return; }
   const {f,b,g0,g1}=hotItems();
-  let body='';
-  if(f.length>9||b.length>9){
-    body='<div class="hgrp"><span class="hgl">'+g0.name+'</span>'+hotSumText(f)+'</div>'
-        +'<div class="hgrp"><span class="hgl">'+g1.name+'</span>'+hotSumText(b)+'</div>';
-  }else{
-    const chip=it=>'<div class="hchip"><b>'+pad2(it.num)+'</b><i>'+(it.miss<0?'—':it.miss)+'</i></div>';
-    body='<div class="hrow"><span class="hgl">'+g0.name+'</span><div class="hgrid">'+f.map(chip).join('')+'</div></div>'
-        +'<div class="hrow"><span class="hgl">'+g1.name+'</span><div class="hgrid">'+b.map(chip).join('')+'</div></div>';
-  }
-  box.innerHTML='<div class="hbar"><span class="hmore" id="hotMore">全看 ›</span><span class="hwin">'+(f.length>9||b.length>9?hotWinHTML(false):'')+'</span></div>'+body;
+  // 6.9：摘要常驻；某一组不超过 9 个号时，摘要下面再平铺方块
+  const chip=it=>'<div class="hchip"><b>'+pad2(it.num)+'</b><i>'+(it.miss<0?'—':it.miss)+'</i></div>';
+  let body='<div class="hgrp"><span class="hgl">'+g0.name+'</span>'+hotSumText(f)+'</div>'
+          +'<div class="hgrp"><span class="hgl">'+g1.name+'</span>'+hotSumText(b)+'</div>';
+  if(f.length&&f.length<=9) body+='<div class="hrow"><span class="hgl">'+g0.name+'</span><div class="hgrid">'+f.map(chip).join('')+'</div></div>';
+  if(b.length&&b.length<=9) body+='<div class="hrow"><span class="hgl">'+g1.name+'</span><div class="hgrid">'+b.map(chip).join('')+'</div></div>';
+  box.innerHTML='<div class="hbar"><span class="hmore" id="hotMore">全看 ›</span><span class="hwin">'+hotWinHTML(true)+'</span></div>'+body;
   box.classList.add('show');
   $('hotMore').onclick=hotOpenSheet;
   [].forEach.call(box.querySelectorAll('.hwin span'),el=>{
@@ -1459,18 +1466,23 @@ function hotOpenSheet(){ hotOpen=true; hotTab='miss'; $('hshOv').classList.add('
 function hotCloseSheet(){ hotOpen=false; $('hshOv').classList.remove('show'); }
 function renderSheet(){
   if(!hotOpen) return;
-  if(hotTab==='chart'&&hotWin===0) hotWin=100;   // 全部：走势图最多 100 期
   const cfg=LOT[state.type], d=histDraws(state.type);
   const last = (d&&d.length) ? d[d.length-1].issue : '—';
   $('hshTt').innerText = cfg.name+' · '+(hotTab==='chart'?'走势图':'遗漏')+' · 截至第 '+last+' 期';
   [].forEach.call($('hshTabs').children,el=>el.classList.toggle('on', el.dataset.tab===hotTab));
-  $('hshWin').innerHTML = hotTab==='chart' ? hotWinHTML(true) : '';
+  $('hshWin').innerHTML = hotTab==='chart' ? '<div class="hcks">'+hotChipHTML()+'</div><div class="hpills">'+hotWinHTML()+'</div>' : '';
   $('hshWin').style.display = hotTab==='chart' ? 'flex' : 'none';
-  [].forEach.call($('hshWin').children,el=>{
-    el.onclick=()=>{
-      if(el.classList.contains('dis')){ toast('走势图最多 100 期'); return; }
-      hotWin=+el.dataset.w; renderHot(); renderSheet();
-    };
+  [].forEach.call($('hshWin').querySelectorAll('span'),el=>{
+    if(el.dataset.k){
+      el.onclick=()=>{
+        if(el.dataset.k==='grid'){ hotGrid=!hotGrid; renderSheet(); return; }
+        if(el.dataset.k==='nomiss'){ hotNoMiss=!hotNoMiss; if(hotNoMiss) hotLayer=false; }
+        else { if(hotNoMiss) return; hotLayer=!hotLayer; }
+        renderSheet();
+      };
+      return;
+    }
+    el.onclick=()=>{ hotWin=+el.dataset.w; renderHot(); renderSheet(); };
   });
   const bd=$('hshBd');
   if(!d||!d.length){ bd.innerHTML='<div class="hsh-note">正在读取历史开奖…</div>'; hotEnsure(); return; }
@@ -1514,8 +1526,8 @@ function renderSheetChart(bd,cfg,d){
   const rows=Math.min(hotWin>0?hotWin:100, d.length);
   const asc=d.slice(-rows);      // 6.9：旧期在上、新期在下（与常见走势图一致），打开时滚到底看最新
   const g0=cfg.groups[0], g1=cfg.groups[1];
-  const n1=g0.max-g0.min+1, n2=g1.max-g1.min+1;
-  const CW=16, LEFT=42, GAP=12, HEAD=24, RH=20, FOOT=26;
+  const n1=g0.max-g0.min+1, n2=g1.max-g1.min+1, nAll=n1+n2;
+  const CW=18, LEFT=42, GAP=12, HEAD=24, RH=22, FOOT=26;
   const W=LEFT+n1*CW+GAP+n2*CW+6;
   const H=HEAD+asc.length*RH+FOOT+8;
   bd.innerHTML='<canvas id="hshCv"></canvas>';
@@ -1525,59 +1537,91 @@ function renderSheetChart(bd,cfg,d){
   cv.style.width=W+'px'; cv.style.height=H+'px';
   const ctx=cv.getContext('2d'); ctx.scale(s,s);
   const cssv=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-  const cSub=cssv('--text-sub')||'#888', cLight=cssv('--text-light')||'#aaa', cBorder=cssv('--border')||'#e0e0e0';
+  const cLight=cssv('--text-light')||'#aaa', cBorder=cssv('--border')||'#e0e0e0';
+  const colX = c => c<n1 ? LEFT+c*CW+CW/2 : LEFT+n1*CW+GAP+(c-n1)*CW+CW/2;
+  const colNum = c => c<n1 ? g0.min+c : g1.min+(c-n1);
   // 已选的号：列头金框（超过 12 个就不标，避免一片金）
   const marks=[];
   (state.sel[g0.id]||[]).forEach(n=>marks.push({gi:0,num:n}));
   (state.sel[g1.id]||[]).forEach(n=>marks.push({gi:1,num:n}));
   const drawHead=(oy)=>{
-    ctx.textAlign='center'; ctx.font='8px -apple-system,sans-serif'; ctx.fillStyle=cLight;
-    ctx.fillText(g0.name, LEFT+n1*CW/2, oy+9);
-    ctx.fillText(g1.name, LEFT+n1*CW+GAP+n2*CW/2, oy+9);
+    ctx.textAlign='center'; ctx.font='9px -apple-system,sans-serif'; ctx.fillStyle=cLight;
     for(let i=0;i<n1;i++) ctx.fillText(pad2(g0.min+i), LEFT+i*CW+CW/2, oy+20);
     for(let i=0;i<n2;i++) ctx.fillText(pad2(g1.min+i), LEFT+n1*CW+GAP+i*CW+CW/2, oy+20);
+    ctx.textAlign='left'; ctx.fillStyle=cLight;
+    ctx.fillText(g0.name, LEFT+1, oy+9);
+    ctx.fillText(g1.name, LEFT+n1*CW+GAP+1, oy+9);
     if(marks.length&&marks.length<=12){
       ctx.strokeStyle='#d4a037'; ctx.lineWidth=1;
       marks.forEach(o=>{
         const x = o.gi===0 ? LEFT+(o.num-g0.min)*CW+CW/2 : LEFT+n1*CW+GAP+(o.num-g1.min)*CW+CW/2;
-        hotRoundRect(ctx, x-6.5, oy+12.5, 13, 10, 3); ctx.stroke();
+        hotRoundRect(ctx, x-7, oy+9.5, 14, 14, 3); ctx.stroke();
       });
     }
   };
   drawHead(0);
   drawHead(HEAD+asc.length*RH+2);   // 底部再一条，停在最新一期时也看得见列号
-  // 横线 + 期号
-  ctx.textAlign='right';
-  for(let r=0;r<asc.length;r++){
+  // 网格 / 横线 + 期号
+  const gTop=HEAD, gBot=HEAD+asc.length*RH;
+  ctx.strokeStyle = hotGrid ? '#f0f0f0' : cBorder;
+  ctx.globalAlpha = hotGrid ? 1 : .55;
+  ctx.lineWidth=1;
+  for(let r=0;r<=asc.length;r++){
     const y=HEAD+r*RH;
-    ctx.globalAlpha=.55; ctx.strokeStyle=cBorder; ctx.beginPath(); ctx.moveTo(LEFT,y+.5); ctx.lineTo(W-4,y+.5); ctx.stroke(); ctx.globalAlpha=1;
-    ctx.fillStyle=cLight; ctx.fillText(String(asc[r].issue).slice(-3), LEFT-4, y+13);
+    ctx.beginPath(); ctx.moveTo(LEFT,y+.5); ctx.lineTo(W-6,y+.5); ctx.stroke();
+  }
+  if(hotGrid){
+    ctx.beginPath();
+    for(let i=0;i<=n1;i++){ const x=LEFT+i*CW; ctx.moveTo(x+.5,gTop); ctx.lineTo(x+.5,gBot); }
+    for(let i=0;i<=n2;i++){ const x=LEFT+n1*CW+GAP+i*CW; ctx.moveTo(x+.5,gTop); ctx.lineTo(x+.5,gBot); }
+    ctx.stroke();
+  }
+  ctx.globalAlpha=1;
+  ctx.textAlign='right'; ctx.font='9px -apple-system,sans-serif'; ctx.fillStyle=cLight;
+  for(let r=0;r<asc.length;r++){
+    ctx.fillText(String(asc[r].issue).slice(-3), LEFT-4, HEAD+r*RH+14);
   }
   // 前后区分隔
   const sx=LEFT+n1*CW+GAP/2;
-  ctx.strokeStyle=cBorder; ctx.beginPath(); ctx.moveTo(sx,12); ctx.lineTo(sx,H-6); ctx.stroke();
-  // 点位
-  const pts=asc.map(rec=>{
-    const arr=[];
-    rec.front.forEach(n=>{ if(n>=g0.min&&n<=g0.max) arr.push({x:LEFT+(n-g0.min)*CW+CW/2, c:n-g0.min}); });
-    rec.back.forEach(n=>{ if(n>=g1.min&&n<=g1.max) arr.push({x:LEFT+n1*CW+GAP+(n-g1.min)*CW+CW/2, c:n1+(n-g1.min)}); });
-    return arr;
-  });
-  // 相邻期斜连（列距 1-2 才连，太长就成了满屏乱线）
-  ctx.strokeStyle=cBorder; ctx.lineWidth=1;
-  for(let r=0;r<pts.length-1;r++){
-    const y1=HEAD+r*RH+RH/2, y2=HEAD+(r+1)*RH+RH/2;
-    pts[r].forEach(a=>{ pts[r+1].forEach(b=>{
-      const dc=Math.abs(a.c-b.c);
-      if(dc>0&&dc<=2){ ctx.beginPath(); ctx.moveTo(a.x,y1); ctx.lineTo(b.x,y2); ctx.stroke(); }
-    });});
+  ctx.strokeStyle = hotGrid ? '#dedede' : cBorder;
+  ctx.beginPath(); ctx.moveTo(sx,12); ctx.lineTo(sx,H-6); ctx.stroke();
+  // 格内遗漏（按当期实时算，铺垫灰色数字）+ 开出的号（实心圆白字，不连线）
+  const i0=d.length-asc.length;
+  const seen=[{},{}];
+  for(let k=0;k<i0;k++){
+    d[k].front.forEach(n=>seen[0][n]=k);
+    d[k].back.forEach(n=>seen[1][n]=k);
   }
-  pts.forEach((arr,r)=>{
-    const y=HEAD+r*RH+RH/2;
-    arr.forEach(p=>{
-      ctx.fillStyle = p.c<n1 ? '#e63946' : '#0077b6';
-      ctx.beginPath(); ctx.arc(p.x,y,3.2,0,Math.PI*2); ctx.fill();
-    });
+  const tier = v => hotLayer
+    ? (v>=20?'#5a5a5a':v>=10?'#828282':v>=5?'#a9a9a9':'#d4d4d4')
+    : '#d2d2d2';
+  ctx.textAlign='center'; ctx.font='7.5px -apple-system,sans-serif';
+  const balls=[];
+  for(let r=0;r<asc.length;r++){
+    const rec=asc[r], idx=i0+r, cy=HEAD+r*RH+RH/2;
+    const hit={};
+    rec.front.forEach(n=>{ if(n>=g0.min&&n<=g0.max) hit[n-g0.min]=1; });
+    rec.back.forEach(n=>{ if(n>=g1.min&&n<=g1.max) hit[n1+(n-g1.min)]=1; });
+    if(!hotNoMiss){
+      for(let c=0;c<nAll;c++){
+        if(hit[c]) continue;
+        const gi=c<n1?0:1, num=colNum(c), li=seen[gi][num];
+        if(li===undefined) continue;          // 全历史从未开出，留空
+        const miss=idx-li;
+        ctx.fillStyle=tier(miss);
+        ctx.fillText(miss>999?'999':String(miss), colX(c), cy+2.7);
+      }
+    }
+    rec.front.forEach(n=>{ if(n>=g0.min&&n<=g0.max) seen[0][n]=idx; });
+    rec.back.forEach(n=>{ if(n>=g1.min&&n<=g1.max) seen[1][n]=idx; });
+    for(const c in hit) balls.push({c:+c,y:cy});
+  }
+  balls.forEach(b=>{
+    const x=colX(b.c);
+    ctx.beginPath(); ctx.arc(x,b.y,7.5,0,Math.PI*2);
+    ctx.fillStyle = b.c<n1 ? '#e63946' : '#0077b6'; ctx.fill();
+    ctx.fillStyle='#fff'; ctx.font='600 8.5px -apple-system,sans-serif'; ctx.textAlign='center';
+    ctx.fillText(pad2(colNum(b.c)), x, b.y+3);
   });
   bd.scrollTop = bd.scrollHeight;   // 打开即停在最新一期
   bd.scrollLeft = 0;
