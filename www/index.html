@@ -6,6 +6,8 @@
 <style>
 :root{
   --p:#e63946;--s:#1d3557;--gold:#d4a037;
+  /* 6.9.5：走势图的网格/分区线颜色，跟着深浅色走 */
+  --grid:#f0f0f0;--grid-sep:#dedede;
   /* 6.1：原 --red/--blue/--orange/--qf/--qb/--g 全文件零引用，已删除 */
   /* 语义变量（浅色） */
   --bg-page:#f4f6f9;--bg-card:#fff;--bg-input:#f8f9fa;
@@ -21,6 +23,7 @@
     --bg-page:#1c1c1e;--bg-card:#2c2c2e;--bg-input:#3a3a3c;
     --text-main:#f2f2f7;--text-sub:#98989d;--text-light:#636366;
     --border:#38383a;--shadow:rgba(0,0,0,0.4);
+    --grid:#3a3a3c;--grid-sep:#4c4c50;
     --glass-page:rgba(28,28,30,0.78);--glass-bg:rgba(44,44,46,0.8);--glass-btn:rgba(44,44,46,0.72);--glass-btn-strong:rgba(44,44,46,0.6);
   }
   
@@ -1531,11 +1534,134 @@ function hotRoundRect(ctx,x,y,w,h,r){
   ctx.lineTo(x+r,y+h); ctx.quadraticCurveTo(x,y+h,x,y+h-r);
   ctx.lineTo(x,y+r); ctx.quadraticCurveTo(x,y,x+r,y); ctx.closePath();
 }
-function renderSheetChart(bd,cfg,d){
-  if(state.type==='qxc'){
-    bd.innerHTML='<div class="hsh-note">七星彩是逐位选号，走势图暂未做。<br>先用左边的「遗漏」看每位冷热。</div>';
-    return;
+function qxcSegDefs(){
+  const g=[];
+  for(let i=0;i<6;i++) g.push({name:'第'+(i+1)+'位',min:0,max:9});
+  g.push({name:'后区',min:0,max:14});
+  return g;
+}
+// 6.9.6：七星彩走势（列=位+取值，行=期；7 段横排，共 75 列）
+function renderQxcChart(bd,d){
+  const rows=Math.min(hotWin>0?hotWin:100,d.length);
+  const asc=d.slice(-rows);
+  const SE=qxcSegDefs();
+  const CW=16, GAP=8, LEFT=42, HEAD=26, RH=22, FOOT=26;
+  let x=LEFT; const seg=[];
+  SE.forEach((g,i)=>{
+    const n=g.max-g.min+1;
+    seg.push({gi:i,g:g,x0:x,n:n});
+    x += n*CW + (i<SE.length-1?GAP:0);
+  });
+  const W=x+6, H=HEAD+asc.length*RH+FOOT+8;
+  bd.innerHTML='<canvas id="hshCv"></canvas>';
+  const cv=$('hshCv'); if(!cv) return;
+  const s = asc.length>50 ? 1.5 : 2;
+  cv.width=Math.round(W*s); cv.height=Math.round(H*s);
+  cv.style.width=W+'px'; cv.style.height=H+'px';
+  const ctx=cv.getContext('2d'); ctx.scale(s,s);
+  const cssv=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const cLight=cssv('--text-light')||'#aaa', cBorder=cssv('--border')||'#e0e0e0';
+  const cGrid=cssv('--grid')||'#f0f0f0', cSep=cssv('--grid-sep')||'#dedede';
+  const colX=(gi,num)=>{ const sg=seg[gi]; return sg.x0+(num-sg.g.min)*CW+CW/2; };
+  // 已选：列头金框
+  const marks=[];
+  (state.sel['orange']||[]).forEach((v,i)=>{ if(v!==null&&v!==undefined) marks.push({gi:i,num:v}); });
+  const bv=(state.sel['blue']||[])[0];
+  if(bv!==null&&bv!==undefined) marks.push({gi:6,num:bv});
+  const drawHead=(oy)=>{
+    ctx.fillStyle=cLight; ctx.font='9px -apple-system,sans-serif'; ctx.textAlign='left';
+    seg.forEach(sg=>{
+      if(sg.gi===seg.length-1){ ctx.textAlign='right'; ctx.fillText(sg.g.name, sg.x0+sg.n*CW-1, oy+9); ctx.textAlign='left'; }
+      else ctx.fillText(sg.g.name, sg.x0+1, oy+9);
+    });
+    // 表头第二行：号码值（前六位 0-9、后区 0-14），是“哪一列代表几”的唯一参照
+    ctx.textAlign='center';
+    seg.forEach(sg=>{ for(let v=sg.g.min;v<=sg.g.max;v++) ctx.fillText(String(v), colX(sg.gi,v), oy+20); });
+    if(marks.length&&marks.length<=12){
+      ctx.strokeStyle='#d4a037'; ctx.lineWidth=1;
+      marks.forEach(o=>{ const cx=colX(o.gi,o.num); hotRoundRect(ctx,cx-6.5,oy+9.5,13,13,3); ctx.stroke(); });
+    }
+  };
+  drawHead(0);
+  drawHead(HEAD+asc.length*RH+2);
+  // 网格 / 分段线
+  const gTop=HEAD, gBot=HEAD+asc.length*RH;
+  ctx.lineWidth=1;
+  if(hotGrid){
+    ctx.strokeStyle=cGrid;
+    for(let r=0;r<=asc.length;r++){
+      const y=HEAD+r*RH;
+      ctx.beginPath(); ctx.moveTo(LEFT,y+.5); ctx.lineTo(W-6,y+.5); ctx.stroke();
+    }
+    ctx.beginPath();
+    seg.forEach(sg=>{ for(let i=0;i<=sg.n;i++){ const xx=sg.x0+i*CW; ctx.moveTo(xx+.5,gTop); ctx.lineTo(xx+.5,gBot); } });
+    ctx.stroke();
+    ctx.strokeStyle=cSep; ctx.beginPath();
+    for(let i=0;i<seg.length-1;i++){
+      const a=seg[i].x0+seg[i].n*CW, b2=seg[i+1].x0;
+      ctx.moveTo(a+.5,12); ctx.lineTo(a+.5,H-6);
+      ctx.moveTo(b2+.5,12); ctx.lineTo(b2+.5,H-6);
+    }
+    ctx.stroke();
+  }else{
+    ctx.strokeStyle=cBorder; ctx.beginPath();
+    for(let i=0;i<seg.length-1;i++){
+      const a=seg[i].x0+seg[i].n*CW, b2=seg[i+1].x0, mx=(a+b2)/2;
+      ctx.moveTo(mx,12); ctx.lineTo(mx,H-6);
+    }
+    ctx.stroke();
   }
+  // 期号
+  ctx.textAlign='right'; ctx.font='9px -apple-system,sans-serif'; ctx.fillStyle=cLight;
+  for(let r=0;r<asc.length;r++) ctx.fillText(String(asc[r].issue).slice(-3), LEFT-4, HEAD+r*RH+14);
+  // 遗漏铺底
+  const i0=d.length-asc.length;
+  const last=seg.map(()=>({}));
+  for(let k=0;k<i0;k++){
+    const rec=d[k];
+    for(let p=0;p<6;p++) last[p][rec.front[p]]=k;
+    last[6][rec.back[0]]=k;
+  }
+  const tier = v => hotLayer
+    ? (v>=20?'#5a5a5a':v>=10?'#828282':v>=5?'#a9a9a9':'#d4d4d4')
+    : '#d2d2d2';
+  ctx.textAlign='center'; ctx.font='7.5px -apple-system,sans-serif';
+  const balls=[];
+  for(let r=0;r<asc.length;r++){
+    const rec=asc[r], idx=i0+r, cy=HEAD+r*RH+RH/2;
+    const hits=[];
+    for(let p=0;p<6;p++) hits.push({gi:p,num:rec.front[p]});
+    hits.push({gi:6,num:rec.back[0]});
+    if(!hotNoMiss){
+      seg.forEach(sg=>{
+        for(let v=sg.g.min;v<=sg.g.max;v++){
+          let isHit=false;
+          for(let h=0;h<hits.length;h++) if(hits[h].gi===sg.gi&&hits[h].num===v){ isHit=true; break; }
+          if(isHit) continue;
+          const li=last[sg.gi][v];
+          if(li===undefined) continue;
+          const miss=idx-li;
+          ctx.fillStyle=tier(miss);
+          ctx.fillText(miss>999?'999':String(miss), colX(sg.gi,v), cy+2.7);
+        }
+      });
+    }
+    for(let p=0;p<6;p++) last[p][rec.front[p]]=idx;
+    last[6][rec.back[0]]=idx;
+    hits.forEach(h=>balls.push({gi:h.gi,num:h.num,y:cy}));
+  }
+  balls.forEach(b=>{
+    const cx=colX(b.gi,b.num);
+    ctx.beginPath(); ctx.arc(cx,b.y,7,0,Math.PI*2);
+    ctx.fillStyle = b.gi===6 ? '#0077b6' : '#e63946'; ctx.fill();
+    ctx.fillStyle='#fff'; ctx.font='600 8.5px -apple-system,sans-serif'; ctx.textAlign='center';
+    ctx.fillText(String(b.num), cx, b.y+3);
+  });
+  bd.scrollTop = bd.scrollHeight;
+  bd.scrollLeft = 0;
+}
+function renderSheetChart(bd,cfg,d){
+  if(state.type==='qxc'){ renderQxcChart(bd,d); return; }
   const rows=Math.min(hotWin>0?hotWin:100, d.length);
   const asc=d.slice(-rows);      // 6.9：旧期在上、新期在下（与常见走势图一致），打开时滚到底看最新
   const g0=cfg.groups[0], g1=cfg.groups[1];
@@ -1551,6 +1677,7 @@ function renderSheetChart(bd,cfg,d){
   const ctx=cv.getContext('2d'); ctx.scale(s,s);
   const cssv=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
   const cLight=cssv('--text-light')||'#aaa', cBorder=cssv('--border')||'#e0e0e0';
+  const cGrid=cssv('--grid')||'#f0f0f0', cSep=cssv('--grid-sep')||'#dedede';   // 6.9.5：深色模式自动跟随
   const colX = c => c<n1 ? LEFT+c*CW+CW/2 : LEFT+n1*CW+GAP+(c-n1)*CW+CW/2;
   const colNum = c => c<n1 ? g0.min+c : g1.min+(c-n1);
   // 已选的号：列头金框（超过 12 个就不标，避免一片金）
@@ -1574,19 +1701,24 @@ function renderSheetChart(bd,cfg,d){
   };
   drawHead(0);
   drawHead(HEAD+asc.length*RH+2);   // 底部再一条，停在最新一期时也看得见列号
-  // 网格 / 横线 + 期号
+  // 网格 + 期号（6.9.4：关网格时一格线都不画）
   const gTop=HEAD, gBot=HEAD+asc.length*RH;
-  ctx.strokeStyle = hotGrid ? '#f0f0f0' : cBorder;
-  ctx.globalAlpha = hotGrid ? 1 : .55;
   ctx.lineWidth=1;
-  for(let r=0;r<=asc.length;r++){
-    const y=HEAD+r*RH;
-    ctx.beginPath(); ctx.moveTo(LEFT,y+.5); ctx.lineTo(W-6,y+.5); ctx.stroke();
-  }
   if(hotGrid){
+    ctx.strokeStyle = cGrid; ctx.globalAlpha = 1;
+    for(let r=0;r<=asc.length;r++){
+      const y=HEAD+r*RH;
+      ctx.beginPath(); ctx.moveTo(LEFT,y+.5); ctx.lineTo(W-6,y+.5); ctx.stroke();
+    }
     ctx.beginPath();
     for(let i=0;i<=n1;i++){ const x=LEFT+i*CW; ctx.moveTo(x+.5,gTop); ctx.lineTo(x+.5,gBot); }
     for(let i=0;i<=n2;i++){ const x=LEFT+n1*CW+GAP+i*CW; ctx.moveTo(x+.5,gTop); ctx.lineTo(x+.5,gBot); }
+    ctx.stroke();
+    // 前后区分区：改用空隙两侧的两条边界线，不再从空隙正中穿一条
+    ctx.strokeStyle = cSep;
+    ctx.beginPath();
+    ctx.moveTo(LEFT+n1*CW+.5, 12); ctx.lineTo(LEFT+n1*CW+.5, H-6);
+    ctx.moveTo(LEFT+n1*CW+GAP+.5, 12); ctx.lineTo(LEFT+n1*CW+GAP+.5, H-6);
     ctx.stroke();
   }
   ctx.globalAlpha=1;
@@ -1594,10 +1726,12 @@ function renderSheetChart(bd,cfg,d){
   for(let r=0;r<asc.length;r++){
     ctx.fillText(String(asc[r].issue).slice(-3), LEFT-4, HEAD+r*RH+14);
   }
-  // 前后区分隔
+  // 前后区分隔（只在关网格时补一条中线；网格开时由上面两条边界线承担）
   const sx=LEFT+n1*CW+GAP/2;
-  ctx.strokeStyle = hotGrid ? '#dedede' : cBorder;
-  ctx.beginPath(); ctx.moveTo(sx,12); ctx.lineTo(sx,H-6); ctx.stroke();
+  if(!hotGrid){
+    ctx.strokeStyle = cBorder;
+    ctx.beginPath(); ctx.moveTo(sx,12); ctx.lineTo(sx,H-6); ctx.stroke();
+  }
   // 格内遗漏（按当期实时算，铺垫灰色数字）+ 开出的号（实心圆白字，不连线）
   const i0=d.length-asc.length;
   const seen=[{},{}];
@@ -1971,7 +2105,7 @@ function renderList(){
     const hitB = n => kjOn && kj.draw.back.indexOf(n) >= 0;
     const colorOf = (base, hit) => 'ball ' + (kjOn ? (hit ? base : 'plain') : 'raw');
     if(item.type==='qxc'){
-      const luckyCls = item.isLucky ? ' lucky' : '';
+      const luckyCls = (item.isLucky && !kjOn) ? ' lucky' : '';   // 6.9.4：核对后金球让位给核对颜色
       html='<div class="rw">'; 
       item.numbers['orange'].forEach((n,ix)=>{const hit=kjOn && kj.draw.front[ix]===n;html+='<div class="'+colorOf('qf',hit)+luckyCls+'">'+n+'</div>';});
       html+='<div class="vl"></div>'; 
@@ -1982,7 +2116,7 @@ function renderList(){
       if(item.mode==='multi'){
         div.classList.add('ml');
         const fn=[...item.numbers[fg.id]].sort((a,b)=>a-b); const bn=[...item.numbers[bg.id]].sort((a,b)=>a-b); const perRow=7;
-        const luckyCls = item.isLucky ? ' lucky' : '';
+        const luckyCls = (item.isLucky && !kjOn) ? ' lucky' : '';   // 6.9.4：核对后金球让位给核对颜色
         const mkF=n=>'<div class="'+colorOf(fg.colorClass,hitF(n))+' front'+luckyCls+'">'+pad2(n)+'</div>';
         const mkB=n=>'<div class="'+colorOf(bg.colorClass,hitB(n))+' back'+luckyCls+'">'+pad2(n)+'</div>';
         const mkE=()=>'<div></div>'; let items=[];
@@ -2000,7 +2134,7 @@ function renderList(){
       }else{
         html='<div class="rw">';
         cfg.groups.forEach((g,i)=>{
-          const luckyCls = item.isLucky ? ' lucky' : '';
+          const luckyCls = (item.isLucky && !kjOn) ? ' lucky' : '';   // 6.9.4：核对后金球让位给核对颜色
           [...item.numbers[g.id]].sort((a,b)=>a-b).forEach(n=>{const hit=(i===0)?hitF(n):hitB(n);html+='<div class="'+colorOf(g.colorClass,hit)+luckyCls+'">'+pad2(n)+'</div>';});
           if(i===0&&cfg.groups.length>1) html+='<div class="vl"></div>';
         });
