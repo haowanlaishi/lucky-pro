@@ -1294,6 +1294,22 @@ function buildKjCard(){
     wrap.appendChild(p);
   }
 
+  // 6.7：一等奖出自——归到公告信息区，结果行之上；不折叠；拿不到就整行不显示
+  if(d.firstFrom || d.pdf){
+    const fromEl = document.createElement('div');
+    fromEl.className = 'kjfrom';
+    const showFrom = t => {
+      fromEl.innerHTML = '<b>一等奖出自：</b>' + t;
+      fromEl.style.display = '';
+    };
+    fromEl.style.display = 'none';
+    wrap.appendChild(fromEl);
+    if(d.firstFrom) showFrom(d.firstFrom);
+    else kjPdfFirstFrom(d).then(t => {
+      if(t) showFrom(t); else fromEl.remove();
+    });
+  }
+
   // 结果行：旧期没中奖时留白，不给「未中奖」结论
   let resTxt = '', resCls = '';
   if(kj.noLevel){
@@ -1308,22 +1324,6 @@ function buildKjCard(){
     res.className = 'kjres ' + resCls;
     res.textContent = resTxt;
     wrap.appendChild(res);
-  }
-
-  // 6.7：一等奖出自——结果行下面一行小字，不折叠；拿不到就整行不显示
-  if(d.firstFrom || d.pdf){
-    const fromEl = document.createElement('div');
-    fromEl.className = 'kjfrom';
-    const showFrom = t => {
-      fromEl.innerHTML = '<b>一等奖出自：</b>' + t;
-      fromEl.style.display = '';
-    };
-    fromEl.style.display = 'none';
-    wrap.appendChild(fromEl);
-    if(d.firstFrom) showFrom(d.firstFrom);
-    else kjPdfFirstFrom(d).then(t => {
-      if(t) showFrom(t); else fromEl.remove();
-    });
   }
   return wrap;
 }
