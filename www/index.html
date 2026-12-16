@@ -1453,8 +1453,10 @@ function renderHot(){
   const chip=it=>'<div class="hchip"><b>'+pad2(it.num)+'</b><i>'+(it.miss<0?'—':it.miss)+'</i></div>';
   let body='<div class="hgrp"><span class="hgl">'+g0.name+'</span>'+hotSumText(f)+'</div>'
           +'<div class="hgrp"><span class="hgl">'+g1.name+'</span>'+hotSumText(b)+'</div>';
-  if(f.length&&f.length<=9) body+='<div class="hrow"><span class="hgl">'+g0.name+'</span><div class="hgrid">'+f.map(chip).join('')+'</div></div>';
-  if(b.length&&b.length<=9) body+='<div class="hrow"><span class="hgl">'+g1.name+'</span><div class="hgrid">'+b.map(chip).join('')+'</div></div>';
+  if(f.length<=9&&b.length<=9){   // 两组同步：任一组超过 9 个，方块整片收起
+    if(f.length) body+='<div class="hrow"><span class="hgl">'+g0.name+'</span><div class="hgrid">'+f.map(chip).join('')+'</div></div>';
+    if(b.length) body+='<div class="hrow"><span class="hgl">'+g1.name+'</span><div class="hgrid">'+b.map(chip).join('')+'</div></div>';
+  }
   box.innerHTML='<div class="hbar"><span class="hmore" id="hotMore">全看 ›</span><span class="hwin">'+hotWinHTML(true)+'</span></div>'+body;
   box.classList.add('show');
   $('hotMore').onclick=hotOpenSheet;
