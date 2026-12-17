@@ -1424,7 +1424,7 @@ function hcToggle(){
 /* ===== 6.9：遗漏冷热 + 30/50/100 期走势（选号辅助，纯本地读 hist.txt） ===== */
 const HOT_WINS=[30,50,100], HOT_WINS_SUM=[30,50,100,0];
 let hotWin=50, hotOpen=false, hotTab='miss', hotLoading=null, hotFail=false;
-let hotNoMiss=true, hotLayer=false, hotGrid=true;   // 不带遗漏数据(默认开)、遗漏分层(默认关)；内存级记忆
+let hotNoMiss=false, hotLayer=false, hotGrid=true;   // 不带遗漏数据(默认关，即默认带遗漏)、遗漏分层(默认关)；内存级记忆
 const HOT_MEM={};
 
 // 论「某号码多少期没出」必须按全部历史算，窗口只影响出现次数与走势图范围
