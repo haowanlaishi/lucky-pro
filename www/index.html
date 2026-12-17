@@ -160,7 +160,7 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .kjpick-row .ok{color:var(--p);font-weight:bold;width:14px;text-align:center}
 .kjpick-row.on{background:var(--bg-input);font-weight:bold}
 .kjbadge.q{background:#a0a6ae}
-.sc{position:relative;border-radius:8px;overflow:hidden;background:var(--bg-card);flex-shrink:0;transition:box-shadow .16s ease,filter .16s ease,transform .16s ease}
+.sc{position:relative;border-radius:0;overflow:hidden;background:var(--bg-card);flex-shrink:0;transition:box-shadow .16s ease,filter .16s ease,transform .16s ease}
 /* 6.6：长按过程反馈——按下即浮起，反应要快（原来 0.45s 太钝） */
 .sc.holding{transform:scale(1.02);box-shadow:0 10px 26px rgba(0,0,0,.18)}
 /* 6.6：长按菜单只让「其他记录」失焦，被按的那条保持清晰 */
@@ -2192,6 +2192,8 @@ function renderList(){
   updateBadge(); updateAppendBtn(); cp.classList.toggle('show',d.length>0);
   const ckBtn = $('ck');
   if(ckBtn) ckBtn.classList.toggle('show', hasNativeHttp() && d.length>0);
+  const cbBtn = $('cb');
+  if(cbBtn) cbBtn.style.display = d.length > 0 ? '' : 'none';   // 6.11：列表空时连清空一起收掉
   let total=0; d.forEach(i=>{ total+=calcPrice(i.type,i.betCount||1,!!i.isAppend); });
   if(total>0){ta.style.display='block';tv.innerText=total;}else{ta.style.display='none';}
     if(d.length===0){hl.innerHTML='<div class="et">暂无'+(isStar?'收藏':'记录')+'</div>';return;}
@@ -2320,9 +2322,11 @@ function bindSwipe(item){
       return; 
     }
     const allowLongPress = (state.view !== 'star') && (state.mode === 'single');
-    if (item.classList.contains('swiped-left') || item.classList.contains('swiped-right')) return;
-    document.querySelectorAll('.hi.swiped-left,.hi.swiped-right').forEach(el=>{ if(el!==item){ el.classList.remove('swiped-left','swiped-right'); el.style.transform=''; } });
+    // 6.11：已滑开时也要重新取起点、关掉过渡，否则回滑带着上一轮的 .3s 缓动和旧坐标，又黏又钝
+    const wasOpen = item.classList.contains('swiped-left') || item.classList.contains('swiped-right');
+    if(!wasOpen) document.querySelectorAll('.hi.swiped-left,.hi.swiped-right').forEach(el=>{ if(el!==item){ el.classList.remove('swiped-left','swiped-right'); el.style.transform=''; } });
     sx=e.touches[0].clientX; sy=e.touches[0].clientY; sw=false; dir=null; item._isLongPressed=false; item.style.transition='none';
+    if(wasOpen) return;   // 滑开态只允许回滑，长按仍禁用
     // 6.2：按下即开始浮起，长按期间有可见反馈
     item.parentElement.classList.add('holding');
 
@@ -2760,13 +2764,18 @@ cp.onclick=copyRecords;
 
 $('cb').onclick=()=>{
   const isStar = state.view === 'star';
-  const viewName = isStar ? '收藏' : '记录';
-  if(confirm('确定要清空所有【'+LOT[state.type].name+'】的' + viewName + '吗？')){
+  const isMulti = state.mode === 'multi';
+  const target = isStar ? state.starList : state.list;
+  const hit = target.filter(i=>i.type===state.type && i.mode===state.mode);
+  if(!hit.length) return;
+  // 6.11：清空只清当前彩种 + 当前单式/复式，不再连坐看不见的那一半
+  const scope = LOT[state.type].name + ' · ' + (isMulti ? '复式' : '单式') + (isStar ? ' · 收藏' : '');
+  if(confirm('确定要清空【'+scope+'】共 '+hit.length+' 注吗？')){
     playFeedback('HEAVY');
     if (isStar) {
-      state.starList = state.starList.filter(i=>i.type!==state.type);
+      state.starList = state.starList.filter(i=>!(i.type===state.type && i.mode===state.mode));
     } else {
-      state.list = state.list.filter(i=>i.type!==state.type);
+      state.list = state.list.filter(i=>!(i.type===state.type && i.mode===state.mode));
     }
     save(); renderList(); updateBadge(); updateAppendBtn();
   }
