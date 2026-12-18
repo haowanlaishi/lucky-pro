@@ -106,7 +106,8 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .hp{display:none;background:var(--glass-bg);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);width:100%;max-width:400px;border-radius:16px;padding:12px;box-shadow:0 8px 32px var(--shadow);margin-bottom:15px;border:1px solid rgba(255,255,255,0.6);flex-direction:column;gap:12px;transition:height .3s;max-height:calc(100dvh - 180px);}
 .hp.show{display:flex;animation:sd .3s}
 /* 6.12：记录面板打开时整页锁死，面板吃满剩余高度，只让内部列表滚 */
-.app-scroll.lock{overflow:hidden;overscroll-behavior:none}
+.app-scroll.lock{overflow:hidden;overscroll-behavior:none;padding-bottom:calc(12px + env(safe-area-inset-bottom))}
+.app-scroll.lock .hp{margin-bottom:0}
 .hp.show{flex:1;min-height:0;max-height:none}
 @keyframes sd{from{opacity:0;transform:translateY(-10px)}to{opacity:1;transform:translateY(0)}}
 .hp.closing{animation:hp-close .12s ease forwards}
@@ -168,10 +169,12 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .sc.holding{transform:scale(1.02);box-shadow:0 10px 26px rgba(0,0,0,.18)}
 /* 6.6：长按菜单只让「其他记录」失焦，被按的那条保持清晰 */
 .sc.dim{filter:blur(3px) saturate(.7);opacity:.45}
-.sa{position:absolute;top:0;bottom:0;width:70px;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:bold;z-index:1;color:#fff;}
-.sa-right{right:0;background:#ff4d4f;}
-.sa-left{left:0;background:#52c41a;}
-.hi{display:flex;flex-wrap:nowrap;justify-content:center;gap:6px;padding:10px 6px;background:var(--bg-card);position:relative;align-items:center;transition:transform .3s cubic-bezier(.25,.8,.25,1);z-index:2;width:100%;touch-action:pan-y;flex-direction:column}
+.sa{position:absolute;top:0;bottom:0;width:70px;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:bold;z-index:1;color:#fff;opacity:0;transition:opacity .12s linear}
+.sc.sw .sa{opacity:1}   /* 6.12：色块只在滑动时出现，静态时四角不会有任何残色 */
+.hi.swiped-left,.hi.swiped-right,.grp.swiped-left,.grp.swiped-right{border-radius:0}   /* 6.12：滑开时卡片改直角，和色块的直边严丝合缝 */
+.sa-right{right:0;background:#ff4d4f;border-radius:0 8px 8px 0}   /* 6.12：色块自己收圆角，卡片四角不再露线 */
+.sa-left{left:0;background:#52c41a;border-radius:8px 0 0 8px}
+.hi{display:flex;flex-wrap:nowrap;justify-content:center;gap:6px;padding:10px 6px;background:var(--bg-card);border-radius:8px;box-shadow:0 0 0 1px var(--bg-card);position:relative;align-items:center;transition:transform .3s cubic-bezier(.25,.8,.25,1);z-index:2;width:100%;touch-action:pan-y;flex-direction:column}
 .hi.swiped-left{transform:translateX(-70px)}
 .hi.swiped-right{transform:translateX(70px)}
 .hi .ball{width:38px;height:38px;font-size:17px;flex-shrink:0}
@@ -2318,6 +2321,7 @@ function grpSwipe(hi){
       dir = ax>ay ? 'x' : 'y';
     }
     if(dir!=='x') return;
+    hi.parentElement.classList.add('sw');   // 6.12：确认是横滑再亮出色块
     if(e.cancelable) e.preventDefault();
     dx = Math.max(-90, Math.min(90, cx-sx+base));
     hi.style.transform='translateX('+dx+'px)';
@@ -2327,6 +2331,8 @@ function grpSwipe(hi){
     if(dx<-30){ hi.style.transform='translateX(-70px)'; hi.classList.add('swiped-left'); hi.classList.remove('swiped-right'); }
     else if(dx>30){ hi.style.transform='translateX(70px)'; hi.classList.add('swiped-right'); hi.classList.remove('swiped-left'); }
     else { hi.style.transform=''; hi.classList.remove('swiped-left','swiped-right'); }
+    // 6.12：没滑开就把色块淡掉
+    setTimeout(()=>{ if(!hi.classList.contains('swiped-left') && !hi.classList.contains('swiped-right')) hi.parentElement.classList.remove('sw'); }, 340);
   });
 }
 function buildGrpBet(g){
@@ -2597,7 +2603,8 @@ function bindSwipe(item){
     const allowLongPress = (state.view !== 'star') && (state.mode === 'single');
     // 6.11：已滑开时也要重新取起点、关掉过渡，否则回滑带着上一轮的 .3s 缓动和旧坐标，又黏又钝
     const wasOpen = item.classList.contains('swiped-left') || item.classList.contains('swiped-right');
-    if(!wasOpen) document.querySelectorAll('.hi.swiped-left,.hi.swiped-right').forEach(el=>{ if(el!==item){ el.classList.remove('swiped-left','swiped-right'); el.style.transform=''; } });
+    if(!wasOpen) document.querySelectorAll('.hi.swiped-left,.hi.swiped-right').forEach(el=>{ if(el!==item){ el.classList.remove('swiped-left','swiped-right'); el.style.transform=''; el.parentElement.classList.remove('sw'); } });
+    if(wasOpen) item.parentElement.classList.add('sw');
     sx=e.touches[0].clientX; sy=e.touches[0].clientY; sw=false; dir=null; item._isLongPressed=false; item.style.transition='none';
     if(wasOpen) return;   // 滑开态只允许回滑，长按仍禁用
     // 6.2：按下即开始浮起，长按期间有可见反馈
@@ -2708,7 +2715,7 @@ function bindSwipe(item){
     }
     if(dir===null){ if(Math.abs(dx)>6||Math.abs(dy)>6){ dir=Math.abs(dx)>Math.abs(dy)?'h':'v'; } }
     if(dir==='v'){ return; }
-    if(Math.abs(dx)>10) sw=true;
+    if(Math.abs(dx)>10){ sw=true; item.parentElement.classList.add('sw'); }
     let t = 0;
     if(item.classList.contains('swiped-left')){ t = -70 + dx; if(t>0) t=0; if(t<-70) t=-70; }
     else if(item.classList.contains('swiped-right')){ t = 70 + dx; if(t<0) t=0; if(t>70) t=70; }
@@ -2718,6 +2725,8 @@ function bindSwipe(item){
 
   item.addEventListener('touchend',e=>{
     clearTimeout(pressTimer);
+    // 6.12：松手后若没滑开，就淡出色块（延迟到回位动画结束）
+    setTimeout(()=>{ if(!item.classList.contains('swiped-left') && !item.classList.contains('swiped-right')) item.parentElement.classList.remove('sw'); }, 340);
     item.parentElement.classList.remove('holding');
     if (!item._isLongPressed) {
       item.parentElement.classList.remove('pressing');
