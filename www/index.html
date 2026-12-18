@@ -105,6 +105,9 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .ap.ck .c{border-color:var(--gold);color:var(--gold)}
 .hp{display:none;background:var(--glass-bg);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);width:100%;max-width:400px;border-radius:16px;padding:12px;box-shadow:0 8px 32px var(--shadow);margin-bottom:15px;border:1px solid rgba(255,255,255,0.6);flex-direction:column;gap:12px;transition:height .3s;max-height:calc(100dvh - 180px);}
 .hp.show{display:flex;animation:sd .3s}
+/* 6.12：记录面板打开时整页锁死，面板吃满剩余高度，只让内部列表滚 */
+.app-scroll.lock{overflow:hidden;overscroll-behavior:none}
+.hp.show{flex:1;min-height:0;max-height:none}
 @keyframes sd{from{opacity:0;transform:translateY(-10px)}to{opacity:1;transform:translateY(0)}}
 .hp.closing{animation:hp-close .12s ease forwards}
 @keyframes hp-close{from{opacity:1;transform:translateY(0)}to{opacity:0;transform:translateY(-8px)}}
@@ -117,7 +120,7 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .cp.show{display:inline-flex}
 .cp:active{transform:scale(.92)}
 .cb{font-size:13px;color:var(--text-light);background:none;border:none;cursor:pointer}
-.hl{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:6px 8px 4px;margin:-6px -8px 0}/* 6.6：为长按浮起的缩放和金边留出裁切余量，卡片宽度不变 */
+.hl{flex:1;overflow-y:auto;min-height:0;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:10px;padding:6px 8px 4px;margin:-6px -8px 0}/* 6.6：为长按浮起的缩放和金边留出裁切余量，卡片宽度不变 */
 /* ===== 6.3：开奖核对（仅原生 App 内可用） ===== */
 .ck{display:none;align-items:center;background:#fbf3e3;border:1px solid #f0e0c0;border-radius:10px;padding:1px 8px;font-size:12px;font-weight:bold;color:#a8761f;cursor:pointer;flex-shrink:0;white-space:nowrap;margin-right:6px}
 .ck.show{display:inline-flex}
@@ -2296,6 +2299,7 @@ function grpFill(){
   if(state.type==='dlt' && g.append){ state.append=true; saveAppend(); }
   render(); updatePriceHint(); updateAppendBtn();
   hp.classList.remove('show'); hb.classList.remove('active'); mp.classList.remove('hidden');
+  lockPage(false);
   toast('已回填到选号区');
 }
 // 这注的滑动：左滑加入收藏、右滑删除，不带长按菜单
@@ -2327,7 +2331,7 @@ function grpSwipe(hi){
 }
 function buildGrpBet(g){
   const cfg=LOT[state.type], fg=cfg.groups[0], bg=cfg.groups[1];
-  const kjOn = !!(kj && kj.draw && kj.draw.type===state.type && ((kj.draw.front||[]).length>0));
+  const kjOn = kjViewOn(state.type);
   const it = grpItem();
   const sc=document.createElement('div'); sc.className='sc';
   const sal=document.createElement('div'); sal.className='sa sa-left'; sal.innerText='加入收藏';
@@ -2423,6 +2427,12 @@ function grpIntoKj(list){
   return list;
 }
 
+function lockPage(on){ const el=document.querySelector('.app-scroll'); if(el) el.classList.toggle('lock', !!on); }
+// 6.12：上色与「开奖情况」绑定同一页（1B）——收藏页没核过就不上色，也不再出现「有颜色没开奖卡」
+function kjViewOn(type){
+  return !!(kj && kj.draw && kj.draw.type===type && (kj.draw.front||[]).length>0
+            && kj.view===state.view && kj.mode===state.mode);
+}
 function renderList(){
   const isStar = state.view === 'star'; const sourceList = isStar ? state.starList : state.list;
   const d = sourceList.filter(i=>i.type===state.type&&i.mode===state.mode);
@@ -2461,7 +2471,7 @@ function renderList(){
     let html='';
     // 6.6 上色规则：未核对=白底黑字；核对后命中=原色；核对后没中=灰底灰字
     // 只要拿到开奖号码就判定上色，不再等奖级明细发布（noLevel 只影响结论文字）
-    const kjOn = !!(kj && kj.draw.type===item.type && (kj.draw.front||[]).length>0);
+    const kjOn = kjViewOn(item.type);
     const hitF = n => kjOn && kj.draw.front.indexOf(n) >= 0;
     const hitB = n => kjOn && kj.draw.back.indexOf(n) >= 0;
     const colorOf = (base, hit) => 'ball ' + (kjOn ? (hit ? base : 'plain') : 'raw');
@@ -2805,6 +2815,7 @@ hb.onclick = (e) => {
       hp.style.animation = '';
       hb.classList.remove('active');
       mp.classList.remove('hidden');
+      lockPage(false);   // 6.12：关面板，整页恢复滚动
       document.getElementById('bottom-btns').style.display='flex';
       btnsCollapse();
       updateAppendBtn();
@@ -2818,6 +2829,7 @@ hb.onclick = (e) => {
     hp.classList.remove('closing');
     hp.style.animation = '';
     hp.classList.add('show');hb.classList.add('active'); mp.classList.add('hidden');
+    lockPage(true);   // 6.12：打开面板，整页锁死，只让列表内部滚
     document.getElementById('bottom-btns').style.display='none'; renderList();updateAppendBtn();
   }
 };
@@ -2842,6 +2854,7 @@ document.querySelectorAll('.tab').forEach(tab=>{
     render(); renderList(); updateBadge();
     hp.classList.remove('show'); hp.classList.remove('closing'); hp.style.animation = '';
     hb.classList.remove('active'); mp.classList.remove('hidden');
+    lockPage(false);
     document.getElementById('bottom-btns').style.display='flex'; btnsCollapse(); updateAppendBtn();
   };
 });
