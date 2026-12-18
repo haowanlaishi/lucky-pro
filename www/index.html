@@ -173,7 +173,39 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .hi.swiped-right{transform:translateX(70px)}
 .hi .ball{width:38px;height:38px;font-size:17px;flex-shrink:0}
 .rw{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:center;width:100%}
-.vl{width:2px;height:24px;background:linear-gradient(to bottom,transparent,#ccc,transparent);margin:0 4px;border-radius:1px}
+.vl{width:1px;height:24px;background:var(--border);margin:0 4px;border-radius:1px}/* 6.12：前后区之间改成 1px 细实线，不再上下渐隐 */
+/* ===== 6.12：记录面板底部「筛选」+「组一注」（仅双色球/大乐透单式） ===== */
+.flt{display:flex;flex-direction:column;align-items:center;flex:none}
+.flt-line{width:100%;height:1px;background:var(--border);opacity:.75}
+.flt-btn{display:flex;align-items:center;gap:4px;padding:9px 0 2px;font-size:12px;font-weight:bold;color:var(--text-sub);cursor:pointer;-webkit-user-select:none;user-select:none}
+.flt-care{width:0;height:0;border-left:3.5px solid transparent;border-right:3.5px solid transparent;border-top:4.5px solid currentColor;opacity:.55;transition:transform .2s}
+.flt.closed .flt-care{transform:rotate(-90deg)}
+.flt > .grp, .flt > .sc{width:100%;box-sizing:border-box}   /* 6.12：flt 是 align-items:center 的列，子卡要自己撑满 */
+.grp{background:var(--bg-card);border-radius:8px;padding:11px 6px 12px;flex:none;position:relative;z-index:2}
+.grp-hd{display:flex;align-items:center;gap:6px}
+.grp-tag{font-size:10px;font-weight:bold;color:#a8761f;background:#fbf3e3;border:1px solid #f0e0c0;border-radius:6px;padding:1px 5px;flex:none}
+.grp-hint{font-size:11px;color:var(--text-light)}
+.grp-re{font-size:11px;font-weight:bold;color:var(--gold);margin-left:auto;cursor:pointer;-webkit-user-select:none;user-select:none}
+.grp-wrap{position:relative;margin-top:9px;padding-bottom:8px}
+.grp-wrap .ball{width:38px;height:38px;font-size:17px;flex-shrink:0}
+.grp-freq{font-size:11px;color:var(--text-light);text-align:center;margin-top:2px}
+.grp-btn{display:flex;justify-content:center;margin-top:10px}
+.grp-btn span{background:#fbf3e3;border:1px solid #f0e0c0;border-radius:10px;padding:5px 16px;font-size:12px;font-weight:bold;color:#a8761f;cursor:pointer}
+.grp-btn span:active{transform:scale(.95)}
+.grp-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;align-items:center}
+.chip{display:inline-flex;align-items:baseline;gap:2px;background:var(--bg-input);border-radius:7px;padding:3px 7px;font-size:12px;font-weight:bold;color:var(--text-main)}
+.chip i{font-style:normal;font-size:10px;font-weight:bold;color:var(--text-light)}
+.grp-note{font-size:11px;color:var(--text-light);margin-top:9px;line-height:1.5}
+/* 6.12：只剩 1 注时置灰（变灰不可点） */
+.grp-btn.dis span{background:var(--bg-input);border-color:var(--border);color:var(--text-light);cursor:default}
+.grp-btn.dis span:active{transform:none}
+.grp-re.dis{color:var(--text-light);opacity:.5;cursor:default}
+@media (prefers-color-scheme:dark){
+  .grp-tag,.grp-btn span{background:#3a3320;border-color:#574a25;color:#f0c46a}
+  .grp-re{color:#f0c46a}
+  .grp-btn.dis span{background:var(--bg-input);border-color:var(--border);color:var(--text-light)}
+  .grp-re.dis{color:var(--text-light)}
+}
 .hi.ml{padding:12px 8px;display:block}
 .mg{display:grid;grid-template-columns:repeat(7,1fr);gap:8px 2px;width:100%;align-items:center}
 .mg .ball.front{justify-self:start}
@@ -921,12 +953,13 @@ function updateBadge(){
   const sourceList = isStar ? state.starList : state.list;
   const d = sourceList.filter(i=>i.type===state.type&&i.mode===state.mode);
   const label = isStar ? '收藏 ' : '记录 ';
+  const n = d.length + (grpInTotal()?1:0);   // 6.12：组一注展开且有号时算一条
   const badgeEl = hb.querySelector('.badge');
   if (badgeEl && hb.firstChild && hb.firstChild.nodeType === 3) {
     hb.firstChild.nodeValue = label;
-    badgeEl.textContent = d.length;
+    badgeEl.textContent = n;
   } else {
-    hb.innerHTML = label + '<span class="badge" id="badge">'+d.length+'</span>';
+    hb.innerHTML = label + '<span class="badge" id="badge">'+n+'</span>';
   }
 }
 function updateAppendBtn(){
@@ -952,57 +985,63 @@ function toggleAppend(){
   const t = !(allAppend && state.append);
   state.append = t; saveAppend();
   targetList.forEach(i=>{ if(i.type==='dlt') i.isAppend = t; });
+  // 6.12：组一注也跟着追加开关走
+  if(grpStore.dlt){ grpStore.dlt.append = t; grpSave(); }
   save(); updateAppendBtn(); renderList(); updatePriceHint();
   toast(d.length ? (t ? ('已把 '+d.length+' 条记录改为追加') : '已取消全部追加') : (t?'已开启追加，新票同样追加':'已关闭追加'));
+}
+function cnNum(n){   // 6.12：复制文本的「第N注」中文数字
+  const dg=['零','一','二','三','四','五','六','七','八','九'];
+  if(n<=9) return dg[n];
+  if(n===10) return '十';
+  if(n<20) return '十'+dg[n-10];
+  if(n<100){ const t=Math.floor(n/10), r=n%10; return dg[t]+'十'+(r?dg[r]:''); }
+  return String(n);
+}
+function betOneLine(item){
+  const cfg = LOT[item.type];
+  let oneLine = '';
+  if(item.type==='qxc'){
+    const front=item.numbers['orange'].map(n=>n.toString()).join('  ');
+    const back=item.numbers['blue'].map(n=>n.toString()).join('  ');
+    oneLine = front+'+'+back;
+  }else{
+    const fg=cfg.groups[0],bg=cfg.groups[1];
+    const front=[...item.numbers[fg.id]].sort((a,b)=>a-b).map(pad2).join('  ');
+    const back=[...item.numbers[bg.id]].sort((a,b)=>a-b).map(pad2).join('  ');
+    oneLine = front+'+'+back;
+  }
+  const appendTag = (item.type === 'dlt' && item.isAppend) ? ' [追加]' : '';
+  return oneLine + appendTag;
 }
 function buildCopyText(){
   const isStar = state.view === 'star'; 
   const sourceList = isStar ? state.starList : state.list;
   const d = sourceList.filter(i=>i.type===state.type&&i.mode===state.mode);
-  if(d.length===0) return null;
+  // 6.12：组一注计入角标/总计（展开且已生成）时，复制文本里也带上它
+  const gItem = grpInTotal() ? grpItem() : null;
+  if(d.length===0 && !gItem) return null;
 
   const cfg = LOT[state.type]; 
   const head = '你好，' + cfg.name + (state.mode==='multi'?'复式':'');
+  const items = d.slice(); if(gItem) items.push(gItem);
 
-  // 👈 单式多条同号合并（所有彩种通用）
-  if (!isStar && state.mode === 'single' && d.length > 1) {
+  // 👈 单式多条同号合并（所有彩种通用）；组一注与记录不同号时不合并，逐行列出
+  if (!isStar && state.mode === 'single' && items.length > 1) {
     const firstNumsStr = JSON.stringify(d[0].numbers);
     const allSame = d.every(item => JSON.stringify(item.numbers) === firstNumsStr);
+    const grpSame = !gItem || JSON.stringify(gItem.numbers) === firstNumsStr;
 
-    if (allSame) {
-      let oneLine = '';
-      if (state.type === 'qxc') {
-        const front = d[0].numbers['orange'].map(n=>n.toString()).join('  ');
-const back = d[0].numbers['blue'].map(n=>n.toString()).join('  ');
-oneLine = front + '+' + back;
-      } else {
-        const fg = cfg.groups[0], bg = cfg.groups[1];
-        const front = [...d[0].numbers[fg.id]].sort((a,b)=>a-b).map(pad2).join('  ');
-const back = [...d[0].numbers[bg.id]].sort((a,b)=>a-b).map(pad2).join('  ');
-oneLine = front + '+' + back;
-      }
-      // 👈 合并行：倍数 + 追加（仅大乐透追加时带 ·追加）
+    if (allSame && grpSame) {
+      // 👈 合并行：倍数 + 追加（仅大乐透追加时带 ·追加），不加「第N注」前缀
+      const oneLine = betOneLine(d[0]).replace(' [追加]','');
       const appendTag = (d[0].type === 'dlt' && d[0].isAppend) ? '·追加' : '';
-      return head + '\n' + oneLine + ' [' + d.length + '倍' + appendTag + ']';
+      return head + '\n' + oneLine + ' [' + items.length + '倍' + appendTag + ']';
     }
   }
 
-  // 👈 普通多行：每条一行，大乐透追加带 [追加]
-  const lines = d.map(item => {
-    let oneLine = '';
-    if(item.type==='qxc'){
-      const front=item.numbers['orange'].map(n=>n.toString()).join('  ');
-      const back=item.numbers['blue'].map(n=>n.toString()).join('  ');
-      oneLine = front+'+'+back;
-    }else{
-      const fg=cfg.groups[0],bg=cfg.groups[1];
-      const front=[...item.numbers[fg.id]].sort((a,b)=>a-b).map(pad2).join('  ');
-      const back=[...item.numbers[bg.id]].sort((a,b)=>a-b).map(pad2).join('  ');
-      oneLine = front+'+'+back;
-    }
-    const appendTag = (item.type === 'dlt' && item.isAppend) ? ' [追加]' : '';
-    return oneLine + appendTag;
-  });
+  // 👈 普通多行：每条一行带「第N注：」前缀（行首），大乐透追加带 [追加]
+  const lines = items.map((item,i) => cnNum(i+1) + '注：' + betOneLine(item));
   
   return head+'\n'+lines.join('\n');
 }
@@ -2032,6 +2071,7 @@ function openKjPicker(){
       wrap.remove();
       const isStar = state.view === 'star';
       const cur = (isStar ? state.starList : state.list).filter(x=>x.type===state.type && x.mode===state.mode);
+      grpIntoKj(cur);   // 6.12：换期号时组一注一起重算
       kjAll.idx = i;
       kjApply(i, cur, true);
     };
@@ -2048,6 +2088,7 @@ async function doCheck(){
   if(!hasNativeHttp()){ toast('联网核对只能在 App 内使用'); return; }
   const isStar = state.view === 'star';
   const list = (isStar ? state.starList : state.list).filter(i=>i.type===state.type && i.mode===state.mode);
+  grpIntoKj(list);   // 6.12：组一注也参与核对（点核对会自动展开「筛选」）
   if(!list.length){ toast('当前没有可核对的记录'); return; }
   kjBusy = true;
   if(btn){ btn.classList.add('busy'); btn.textContent = '核对中'; }
@@ -2174,6 +2215,214 @@ function buildKjCard(){
   return wrap;
 }
 
+/* ===== 6.12：「筛选」+「组一注」——从当前彩种单式记录里挑重复最多的号凑一注 ===== */
+const GRP_KEY = 'solo_lotto_grp_v1';
+let grpStore = { ssq:null, dlt:null };   // {red:[],blue:[],append:bool,ts:num}
+let grpOpen  = { ssq:false, dlt:false };
+let grpSeen  = { ssq:false, dlt:false }; // 6.12：这彩种是否出现过「筛选」（出现过就一直留，删到 1 条也不收，删到 0 条才重置）
+(function(){
+  try{
+    const o = JSON.parse(localStorage.getItem(GRP_KEY) || 'null');
+    if(o && o.data) grpStore = Object.assign({ssq:null,dlt:null}, o.data);
+    if(o && o.open) grpOpen  = Object.assign({ssq:false,dlt:false}, o.open);
+    if(o && o.seen) grpSeen  = Object.assign({ssq:false,dlt:false}, o.seen);
+  }catch(e){}
+})();
+function grpSave(){
+  try{ localStorage.setItem(GRP_KEY, JSON.stringify({data:grpStore, open:grpOpen, seen:grpSeen})); }catch(e){}
+}
+// 只在「记录页 + 单式 + 双色球/大乐透」出现
+function grpOn(){ return state.view!=='star' && state.mode==='single' && (state.type==='ssq'||state.type==='dlt'); }
+function grpList(){ return state.list.filter(i=>i.type===state.type && i.mode==='single'); }
+function grpBet(){ const g=grpStore[state.type]; return (g && g.red && g.red.length) ? g : null; }
+// 6.12：出现了就一直留着（删到 1 条不收）；从未到过 2 条则一直不出现
+function grpShow(){ return grpOn() && (!!grpSeen[state.type] || !!grpBet()); }
+function grpInTotal(){ return grpShow() && !!grpOpen[state.type] && !!grpBet() && grpList().length>0; }
+function grpItem(){
+  const g=grpBet(); if(!g) return null;
+  return { id:'grp_'+state.type, type:state.type, mode:'single', betCount:1,
+           isAppend:!!g.append, numbers:{ red:g.red.slice(), blue:g.blue.slice() } };
+}
+function grpCounts(items){
+  const cfg=LOT[state.type], fg=cfg.groups[0], bg=cfg.groups[1];
+  const cf={}, cb={};
+  items.forEach(it=>{
+    (it.numbers[fg.id]||[]).forEach(n=>{ cf[n]=(cf[n]||0)+1; });
+    (it.numbers[bg.id]||[]).forEach(n=>{ cb[n]=(cb[n]||0)+1; });
+  });
+  return { cf:cf, cb:cb };
+}
+// 频次高的先拿；同频次的随机打散，所以「补位」那几个每次都不一样
+function grpTop(counts, need){
+  const arr=Object.keys(counts).map(k=>({n:+k, c:counts[k]}));
+  arr.sort((a,b)=> (b.c-a.c) || (Math.random()-0.5));
+  return arr.slice(0, need).map(o=>o.n).sort((a,b)=>a-b);
+}
+function grpMake(){
+  const items=grpList(); if(!items.length) return null;
+  const cfg=LOT[state.type];
+  const {cf,cb}=grpCounts(items);
+  const red=grpTop(cf, cfg.groups[0].count);
+  const blue=grpTop(cb, cfg.groups[1].count);
+  if(red.length<cfg.groups[0].count || blue.length<cfg.groups[1].count) return null;
+  return { red:red, blue:blue, append:(state.type==='dlt' && !!state.append), ts:Date.now() };
+}
+function grpGenerate(quiet){
+  const g=grpMake();
+  if(!g){ toast('这几注里的号码还不够凑一注'); return; }
+  grpStore[state.type]=g; grpOpen[state.type]=true; grpSave();
+  renderList(); updateBadge();
+  if(!quiet) toast('已组出一注');
+}
+function grpClear(){
+  if(!(state.type==='ssq'||state.type==='dlt')) return;
+  grpStore[state.type]=null; grpOpen[state.type]=false; grpSeen[state.type]=false; grpSave();
+}
+function grpFreqText(g){
+  const {cf,cb}=grpCounts(grpList());
+  const all=[].concat(g.red.map(n=>({n:n,c:cf[n]||0})), g.blue.map(n=>({n:n,c:cb[n]||0})));
+  const dup=all.filter(o=>o.c>1).sort((a,b)=>b.c-a.c);
+  const fill=all.filter(o=>o.c===1);
+  let s=dup.map(o=>pad2(o.n)+'×'+o.c).join(' ');
+  if(fill.length) s += (s?' · ':'') + '补 ' + fill.map(o=>pad2(o.n)).join(' ');
+  return s || '—';
+}
+function grpFill(){
+  const g=grpBet(); if(!g) return;
+  const cfg=LOT[state.type];
+  state.mode='single';
+  state.sel={}; state.locked={}; state.hasTriggerRandom=false;
+  cfg.groups.forEach((gr,i)=>{ state.sel[gr.id]=(i===0?g.red:g.blue).slice(); });
+  if(state.type==='dlt' && g.append){ state.append=true; saveAppend(); }
+  render(); updatePriceHint(); updateAppendBtn();
+  hp.classList.remove('show'); hb.classList.remove('active'); mp.classList.remove('hidden');
+  toast('已回填到选号区');
+}
+// 这注的滑动：左滑加入收藏、右滑删除，不带长按菜单
+function grpSwipe(hi){
+  let sx=0, sy=0, dx=0, dir=null, base=0;
+  hi.addEventListener('touchstart', e=>{
+    sx=e.touches[0].clientX; sy=e.touches[0].clientY; dx=0; dir=null;
+    base = hi.classList.contains('swiped-left') ? -70 : (hi.classList.contains('swiped-right') ? 70 : 0);
+    hi.style.transition='none';
+  }, {passive:true});
+  hi.addEventListener('touchmove', e=>{
+    const cx=e.touches[0].clientX, cy=e.touches[0].clientY;
+    if(!dir){
+      const ax=Math.abs(cx-sx), ay=Math.abs(cy-sy);
+      if(ax<6 && ay<6) return;
+      dir = ax>ay ? 'x' : 'y';
+    }
+    if(dir!=='x') return;
+    if(e.cancelable) e.preventDefault();
+    dx = Math.max(-90, Math.min(90, cx-sx+base));
+    hi.style.transform='translateX('+dx+'px)';
+  }, {passive:false});
+  hi.addEventListener('touchend', ()=>{
+    hi.style.transition='transform .3s cubic-bezier(.25,.8,.25,1)';
+    if(dx<-30){ hi.style.transform='translateX(-70px)'; hi.classList.add('swiped-left'); hi.classList.remove('swiped-right'); }
+    else if(dx>30){ hi.style.transform='translateX(70px)'; hi.classList.add('swiped-right'); hi.classList.remove('swiped-left'); }
+    else { hi.style.transform=''; hi.classList.remove('swiped-left','swiped-right'); }
+  });
+}
+function buildGrpBet(g){
+  const cfg=LOT[state.type], fg=cfg.groups[0], bg=cfg.groups[1];
+  const kjOn = !!(kj && kj.draw && kj.draw.type===state.type && ((kj.draw.front||[]).length>0));
+  const it = grpItem();
+  const sc=document.createElement('div'); sc.className='sc';
+  const sal=document.createElement('div'); sal.className='sa sa-left'; sal.innerText='加入收藏';
+  sal.onclick=()=>copyToOther(it);
+  const sar=document.createElement('div'); sar.className='sa sa-right'; sar.innerText='删除';
+  sar.onclick=()=>{ grpStore[state.type]=null; grpSave(); renderList(); updateBadge(); toast('已删除这注'); };
+  const hi=document.createElement('div'); hi.className='grp';
+  hi.innerHTML='<div class="grp-hd"><span class="grp-tag">组一注</span>'
+    +'<span class="grp-hint">'+grpList().length+' 注单式里重复最多的号</span>'
+    +'<span class="grp-re">换一组</span></div>';
+  const wrap=document.createElement('div'); wrap.className='grp-wrap';
+  const row=document.createElement('div'); row.className='rw';
+  const mk=(n,base,hit)=>{ const b=document.createElement('div');
+    b.className='ball '+(kjOn?(hit?base:'plain'):'raw'); b.textContent=pad2(n); return b; };
+  g.red.forEach(n=>row.appendChild(mk(n, fg.colorClass, kjOn && kj.draw.front.indexOf(n)>=0)));
+  const vl=document.createElement('div'); vl.className='vl'; row.appendChild(vl);
+  g.blue.forEach(n=>row.appendChild(mk(n, bg.colorClass, kjOn && kj.draw.back.indexOf(n)>=0)));
+  wrap.appendChild(row);
+  if(state.type==='dlt' && g.append){
+    const tg=document.createElement('div'); tg.className='app-tag'; tg.innerText='追加'; wrap.appendChild(tg);
+  }
+  hi.appendChild(wrap);
+  if(kjOn && kj.per && kj.per[it.id] && kj.per[it.id].top){
+    const rr=kj.per[it.id], bd=document.createElement('div'); bd.className='kjbadge';
+    bd.textContent = kjLvName(rr.top, state.type)+' '+kjMoneyText(rr.money);
+    hi.appendChild(bd);
+  }
+  const ft=document.createElement('div'); ft.className='grp-freq'; ft.textContent=grpFreqText(g); hi.appendChild(ft);
+  const btn=document.createElement('div'); btn.className='grp-btn';
+  btn.innerHTML='<span>回填到选号区</span>';
+  btn.querySelector('span').onclick=grpFill;
+  hi.appendChild(btn);
+  const reBtn = hi.querySelector('.grp-re');
+  // 6.12：只剩 1 注时「换一组」置灰（换出来还是同一注）
+  if(grpList().length < 2){ reBtn.classList.add('dis'); reBtn.onclick = ()=>toast('至少要有 2 注单式才能换一组'); }
+  else reBtn.onclick = ()=>grpGenerate();
+  sc.appendChild(sal); sc.appendChild(sar); sc.appendChild(hi);
+  grpSwipe(hi);
+  return sc;
+}
+function buildGrpFreq(){
+  const items=grpList(), cfg=LOT[state.type];
+  const {cf,cb}=grpCounts(items);
+  const card=document.createElement('div'); card.className='grp';
+  card.innerHTML='<div class="grp-hd"><span class="grp-tag">组一注</span>'
+    +'<span class="grp-hint">'+items.length+' 注单式 · '+(items.length*cfg.groups[0].count)+' 个'+cfg.groups[0].name+'位</span></div>';
+  const mkRow=(counts,label)=>{
+    const arr=Object.keys(counts).map(k=>({n:+k,c:counts[k]})).sort((a,b)=>(b.c-a.c)||(a.n-b.n));
+    const dup=arr.filter(o=>o.c>1), rest=arr.filter(o=>o.c===1);
+    const row=document.createElement('div'); row.className='grp-chips';
+    const lb=document.createElement('span'); lb.className='grp-hint'; lb.textContent=label; row.appendChild(lb);
+    dup.forEach(o=>{ const c=document.createElement('span'); c.className='chip';
+      c.innerHTML=pad2(o.n)+'<i>×'+o.c+'</i>'; row.appendChild(c); });
+    if(rest.length){ const s=document.createElement('span'); s.className='grp-hint';
+      s.textContent='其余 '+rest.length+' 个各 1 次'; row.appendChild(s); }
+    return row;
+  };
+  card.appendChild(mkRow(cf, cfg.groups[0].name.charAt(0)));
+  card.appendChild(mkRow(cb, cfg.groups[1].name.charAt(0)));
+  const note=document.createElement('div'); note.className='grp-note';
+  note.textContent='重复号不够的位置，从这 '+items.length+' 注里随机补';
+  card.appendChild(note);
+  const btn=document.createElement('div'); btn.className='grp-btn';
+  btn.innerHTML='<span>生成这一注</span>';
+  // 6.12：只剩 1 注时置灰（凑出来就是那一注本身）
+  const tooFew = items.length < 2;
+  if(tooFew) btn.classList.add('dis');
+  btn.querySelector('span').onclick = tooFew
+    ? ()=>toast('至少要有 2 注单式才能组一注')
+    : ()=>grpGenerate();
+  card.appendChild(btn);
+  return card;
+}
+function buildGrpArea(){
+  const box=document.createElement('div');
+  box.className='flt'+(grpOpen[state.type]?'':' closed');
+  const line=document.createElement('div'); line.className='flt-line'; box.appendChild(line);
+  const btn=document.createElement('div'); btn.className='flt-btn';
+  btn.innerHTML='筛选<i class="flt-care"></i>';
+  btn.onclick=()=>{ grpOpen[state.type]=!grpOpen[state.type]; grpSave(); renderList(); updateBadge(); };
+  box.appendChild(btn);
+  if(!grpOpen[state.type]) return box;
+  const g=grpBet();
+  box.appendChild(g ? buildGrpBet(g) : buildGrpFreq());
+  return box;
+}
+// 核对时把这注也塞进待核对列表，页面自动展开「筛选」
+function grpIntoKj(list){
+  if(state.view==='star' || !(state.type==='ssq'||state.type==='dlt')) return list;
+  const g=grpBet(); if(!g) return list;
+  grpOpen[state.type]=true; grpSave();
+  list.push(grpItem());
+  return list;
+}
+
 function renderList(){
   const isStar = state.view === 'star'; const sourceList = isStar ? state.starList : state.list;
   const d = sourceList.filter(i=>i.type===state.type&&i.mode===state.mode);
@@ -2189,12 +2438,15 @@ function renderList(){
     stEl.textContent = on ? kjStat.text : '';
     stEl.classList.toggle('show', on);
   }
+  // 6.12：单式删到 0 条 → 这注连同「出现过」标记一起重置（和点清空等价）
+  if(grpOn() && grpList().length===0 && (grpBet() || grpSeen[state.type] || grpOpen[state.type])) grpClear();
   updateBadge(); updateAppendBtn(); cp.classList.toggle('show',d.length>0);
   const ckBtn = $('ck');
   if(ckBtn) ckBtn.classList.toggle('show', hasNativeHttp() && d.length>0);
   const cbBtn = $('cb');
   if(cbBtn) cbBtn.style.display = d.length > 0 ? '' : 'none';   // 6.11：列表空时连清空一起收掉
   let total=0; d.forEach(i=>{ total+=calcPrice(i.type,i.betCount||1,!!i.isAppend); });
+  if(grpInTotal()) total += calcPrice(state.type, 1, !!grpStore[state.type].append);   // 6.12：展开且有号才计入
   if(total>0){ta.style.display='block';tv.innerText=total;}else{ta.style.display='none';}
     if(d.length===0){hl.innerHTML='<div class="et">暂无'+(isStar?'收藏':'记录')+'</div>';return;}
   hl.innerHTML='';
@@ -2289,6 +2541,17 @@ function renderList(){
     sc.appendChild(sal); sc.appendChild(sar); sc.appendChild(div); frag.appendChild(sc);
   });
   hl.appendChild(frag);
+  // 6.12：列表最下方「筛选」，展开后是「组一注」
+  // 出现规则：单式 ≥2 条才首次出现（置 seen，之后一直留）；删到 0 条则连同号码一起重置
+  if(grpOn()){
+    const n = grpList().length;
+    if(n===0){
+      if(grpBet() || grpSeen[state.type] || grpOpen[state.type]) grpClear();
+    }else{
+      if(n>=2 && !grpSeen[state.type]){ grpSeen[state.type]=true; grpSave(); }
+      if(grpShow()) hl.appendChild(buildGrpArea());
+    }
+  }
   hl.scrollTop = prevScrollTop;
 }
 // 6.5：长按菜单统一关闭，并把「其他记录」的失焦一次性收回
@@ -2777,6 +3040,8 @@ $('cb').onclick=()=>{
     } else {
       state.list = state.list.filter(i=>!(i.type===state.type && i.mode===state.mode));
     }
+    // 6.12：清空单式时，组出来的那注也一起清掉（频次基础没了）
+    if(!isStar && !isMulti) grpClear();
     save(); renderList(); updateBadge(); updateAppendBtn();
   }
 };
