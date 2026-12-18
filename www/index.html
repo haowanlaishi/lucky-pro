@@ -2717,9 +2717,9 @@ function bindSwipe(item){
     if(dir==='v'){ return; }
     if(Math.abs(dx)>10){ sw=true; item.parentElement.classList.add('sw'); }
     let t = 0;
-    if(item.classList.contains('swiped-left')){ t = -70 + dx; if(t>0) t=0; if(t<-70) t=-70; }
-    else if(item.classList.contains('swiped-right')){ t = 70 + dx; if(t<0) t=0; if(t>70) t=70; }
-    else{ t = dx; if(t>70) t=70; if(t<-70) t=-70; }
+    if(item.classList.contains('swiped-left')){ t = -70 + dx; if(t>0) t=0; if(t<-90) t=-90; }
+    else if(item.classList.contains('swiped-right')){ t = 70 + dx; if(t<0) t=0; if(t>90) t=90; }
+    else{ t = dx; if(t>90) t=90; if(t<-90) t=-90; }
     item.style.transform='translateX('+t+'px)';
   },{passive:true});
 
