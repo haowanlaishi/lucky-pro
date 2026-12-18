@@ -2986,13 +2986,19 @@ function djCard(d, ts, total){
   const tbl = document.createElement('table'); tbl.className = 'dj-tbl';
   let html = '<tr><th>奖级</th><th>注数</th><th>单注奖金</th></tr>';
   rows.forEach((r, i)=>{
-    const l = r.l, hi = (i === 0 && l) ? 'hj' : '';
-    const c = l ? djInt(l.count) : '—', mo = l ? djInt(l.money) : '—';
+    const l = r.l, first = (i === 0 && l);
+    const cNum = l ? kjNum(l.count) : null;
+    const mNum = l ? kjNum(l.money) : null;
+    // 6.11：一等奖空缺时接口给 0 注 / 0 元，注数显示 0，奖金写 —，都不套高亮红
+    const c = !l ? '—' : (cNum ? djInt(l.count) : '0');
+    const mo = mNum ? djInt(l.money) : '—';
+    const cc = cNum ? (first ? 'hj' : '') : 'djna';
+    const mc = mNum ? (first ? 'hj' : '') : 'djna';
     // 大乐透一、二等奖下面挂一行追加；追加 0 注也留着，金额写 —
     const hasAdd = isDlt && i < 2;
     html += '<tr' + (hasAdd ? ' class="dj-nob"' : '') + '><td class="djlv">' + r.nm + '</td>'
-         +  '<td class="' + hi + '">' + c + '</td>'
-         +  '<td class="' + hi + '">' + mo + '</td></tr>';
+         +  '<td class="' + cc + '">' + c + '</td>'
+         +  '<td class="' + mc + '">' + mo + '</td></tr>';
     if(hasAdd){
       const ac = l ? String(kjNum(l.add) || 0) : '—';
       const am = (l && kjNum(l.addMoney)) ? djInt(l.addMoney) : '—';
