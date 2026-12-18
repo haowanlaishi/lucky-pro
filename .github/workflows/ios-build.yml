@@ -50,16 +50,62 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY=""
 
-      - name: Package IPA
+      - name: Prepare Payload
         run: |
           cd "$RUNNER_TEMP"
           rm -rf Payload lucky-unsigned.ipa
           mkdir -p Payload
           cp -R App.xcarchive/Products/Applications/App.app Payload/
           rm -rf Payload/App.app/_CodeSignature
+          echo "=== 内嵌可执行文件 ==="
+          find Payload/App.app -type f -perm -111 \
+            -exec sh -c 'file -b "$1" | grep -qi mach-o && echo "  $1"' _ {} \;
+
+      # 关键：写入一份不含 get-task-allow 的 entitlements，避免 iOS 16 要求开发者模式
+      - name: Re-sign with clean entitlements
+        run: |
+          cd "$RUNNER_TEMP"
+          cat > ent.plist <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>platform-application</key><true/>
+            <key>com.apple.private.security.no-sandbox</key><true/>
+          </dict></plist>
+          EOF
+
+          APP=Payload/App.app
+
+          # 由内到外：先 Framework，再主 bundle
+          find "$APP/Frameworks" -maxdepth 1 -mindepth 1 -name "*.framework" -print0 \
+            | while IFS= read -r -d '' fw; do
+                echo "sign framework: $fw"
+                codesign -f -s - --entitlements ent.plist "$fw"
+              done
+          find "$APP" -name "*.dylib" -print0 \
+            | while IFS= read -r -d '' dl; do
+                echo "sign dylib: $dl"
+                codesign -f -s - --entitlements ent.plist "$dl"
+              done
+          find "$APP" -maxdepth 3 -name "*.appex" -print0 \
+            | while IFS= read -r -d '' ex; do
+                echo "sign appex: $ex"
+                codesign -f -s - --entitlements ent.plist "$ex"
+              done
+
+          echo "sign main bundle"
+          codesign -f -s - --entitlements ent.plist "$APP"
+
+          echo "=== 校验签名 ==="
+          codesign -v --strict "$APP" && echo "codesign verify OK"
+          echo "=== 实际 entitlements ==="
+          codesign -d --entitlements - "$APP" 2>&1 | tee /tmp/ent_out.txt || true
+
+      - name: Package IPA
+        run: |
+          cd "$RUNNER_TEMP"
           zip -qry -X lucky-unsigned.ipa Payload
           ls -lh lucky-unsigned.ipa
-          echo "=== 包内结构前 20 项 ==="
           unzip -l lucky-unsigned.ipa | head -20
 
       - name: Verify IPA
@@ -71,6 +117,13 @@ jobs:
           echo "版本: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' /tmp/Info.plist)"
           unzip -p lucky-unsigned.ipa Payload/App.app/public/index.html | grep -c "kjFetch"
           unzip -l lucky-unsigned.ipa | grep -c "Payload/App.app/public/images/" || true
+
+          echo "=== 断言：不得带 get-task-allow ==="
+          if grep -q "get-task-allow" /tmp/ent_out.txt; then
+            echo "::error::签名里仍含 get-task-allow，装到 iOS 16 会要求开发者模式"
+            exit 1
+          fi
+          echo "OK：无 get-task-allow"
 
       - name: Upload
         uses: actions/upload-artifact@v4
