@@ -67,6 +67,17 @@ jobs:
           APP=Payload/App.app
           xattr -cr "$APP" || true
 
+          cat > ent.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>platform-application</key>
+            <true/>
+          </dict>
+          </plist>
+          PLIST
+
           find "$APP/Frameworks" -maxdepth 1 -mindepth 1 -name "*.framework" \
             -exec codesign --force --sign - --timestamp=none {} \;
 
@@ -74,9 +85,9 @@ jobs:
             -exec codesign --force --sign - --timestamp=none {} \;
 
           echo "sign main bundle"
-          codesign --force --sign - --timestamp=none "$APP" || exit 1
+          codesign --force --sign - --timestamp=none --entitlements ent.plist "$APP" || exit 1
 
-          echo "=== 实际 entitlements（应为空）==="
+          echo "=== 实际 entitlements ==="
           codesign -d --entitlements - "$APP" 2>&1 | tee /tmp/ent_out.txt || true
           echo "=== 宽松校验（只提示，不阻断）==="
           codesign --verify --verbose=2 "$APP" || echo "verify 有警告，但不阻断"
@@ -105,6 +116,13 @@ jobs:
             exit 1
           fi
           echo "OK：无 get-task-allow"
+
+          echo "=== 断言：必须带 platform-application ==="
+          if ! grep -q "platform-application" /tmp/ent_out.txt; then
+            echo "::error::缺少 platform-application，装到 iOS 16 会被当成开发签名、要求开发者模式"
+            exit 1
+          fi
+          echo "OK：platform-application 已写入"
 
       - name: Upload
         uses: actions/upload-artifact@v4
