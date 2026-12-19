@@ -1047,7 +1047,7 @@ function buildCopyText(){
   }
 
   // 👈 普通多行：每条一行带「第N注：」前缀（行首），大乐透追加带 [追加]
-  const lines = items.map((item,i) => cnNum(i+1) + '注：' + betOneLine(item));
+  const lines = items.map((item,i) => '第' + cnNum(i+1) + '注：' + betOneLine(item));
   
   return head+'\n'+lines.join('\n');
 }
@@ -1415,12 +1415,15 @@ function hcLookup(item){
 function doDupCheck(extraNote){
   const src=(state.view==='star') ? state.starList : state.list;
   const list=src.filter(i=>i.type===state.type && i.mode===state.mode);
-  const res={}; let h1=0,h2=0,scanned=0,skipped=0;
-  list.forEach(it=>{
+  // 6.12：筛选出来的「组一注」也算一条准记录，一起查重
+  const gi = (grpShow() && grpBet()) ? grpItem() : null;
+  const all = gi ? list.concat([gi]) : list;
+  const res={}; let h1=0,h2=0,scanned=0,skipped=0,grpHit=false;
+  all.forEach(it=>{
     if(hcBetCount(it)>20000){ skipped++; return; }
     scanned++;
     const r=hcLookup(it);
-    if(r){ res[it.id]=r; if(r.lv===1) h1++; else h2++; }
+    if(r){ res[it.id]=r; if(r.lv===1) h1++; else h2++; if(gi && it.id===gi.id) grpHit=true; }
   });
   dupMark=res;
   hcOpen=true;
@@ -1432,9 +1435,10 @@ function doDupCheck(extraNote){
     const parts=[];
     if(h1) parts.push(h1+' 条一等');
     if(h2) parts.push(h2+' 条二等');
-    toast('⚠️ '+scanned+' 条记录中，'+parts.join('、')+'与历史开奖号重复'+tail);
+    const gtxt = grpHit ? '（其中筛选那注命中）' : '';
+    toast('⚠️ '+scanned+' 条记录中，'+parts.join('、')+'与历史开奖号重复'+tail+gtxt);
   }else{
-    toast('✅ '+scanned+' 条记录，无历史一等/二等重号'+tail);
+    toast('✅ '+scanned+' 条记录'+(gi?'（含筛选那注）':'')+'，无历史一等/二等重号'+tail);
   }
 }
 function hcOn(){ return hcOpen && Object.keys(dupMark).length>0; }
@@ -2364,6 +2368,13 @@ function buildGrpBet(g){
     const rr=kj.per[it.id], bd=document.createElement('div'); bd.className='kjbadge';
     bd.textContent = kjLvName(rr.top, state.type)+' '+kjMoneyText(rr.money);
     hi.appendChild(bd);
+  }
+  // 6.12：历史重号角标，跟普通记录卡同一套（查重覆盖筛选那注）
+  if(hcOn() && dupMark[it.id]){
+    const dm=dupMark[it.id];
+    const hb=document.createElement('div'); hb.className='hbadge';
+    hb.textContent=(dm.lv===1?'一等重号 ':'二等重号 ')+'第'+dm.issue+'期';
+    hi.appendChild(hb);
   }
   const ft=document.createElement('div'); ft.className='grp-freq'; ft.textContent=grpFreqText(g); hi.appendChild(ft);
   const btn=document.createElement('div'); btn.className='grp-btn';
