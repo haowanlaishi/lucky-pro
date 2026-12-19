@@ -933,7 +933,8 @@ function confirmSel(){
     const bets=calcBets();
     if(bets<=0){ toast('请先完成选号'); return; }
     if(bets>MAX_BETS){ toast('单票最多 '+MAX_BETS+' 注，请减少选号'); return; }
-    const isAppend=currentAppend();
+    // 6.12：追加状态跟随整组基准，不再单独看 state.append
+    const isAppend = state.type==='dlt' ? dltAppendBase(state.list) : currentAppend();
     const price=calcPrice(state.type,bets,isAppend);
     if(price>MAX_AMOUNT){ toast('单票金额上限 '+MAX_AMOUNT+' 元，请减少选号'); return; }
     const rec={
@@ -974,23 +975,37 @@ function updateAppendBtn(){
   ap.classList.add('show');
   ap.classList.toggle('ck', !!state.append);
 }
-// 6.1：追加按钮分两种语境，避免在选号页误改掉历史票的金额
+/* 6.12：大乐透追加「唯一真源」
+   基准＝当前列表（记录/收藏各自独立）里最后创建那条的 isAppend；空列表才用 state.append。
+   任何时刻记录与 state.append 不一致，一律按基准覆盖，杜绝 2+2+3 这种 7 元混合。 */
+function dltAppendBase(list){
+  const d = list.filter(i=>i.type==='dlt');
+  if(!d.length) return !!state.append;
+  let last=null;
+  d.forEach(i=>{ if(!last || (i.createdAt||0) >= (last.createdAt||0)) last=i; });
+  return !!last.isAppend;
+}
+function alignDltAppend(){
+  if(state.type!=='dlt') return !!state.append;
+  const isStar = state.view === 'star';
+  const list = isStar ? state.starList : state.list;
+  const base = dltAppendBase(list);
+  let dirty=false;
+  list.forEach(i=>{ if(i.type==='dlt' && !!i.isAppend!==base){ i.isAppend=base; dirty=true; } });
+  if(!!state.append!==base){ state.append=base; saveAppend(); updateAppendBtn(); dirty=true; }
+  if(grpStore.dlt && !!grpStore.dlt.append!==base){ grpStore.dlt.append=base; grpSave(); dirty=true; }
+  if(dirty) save();
+  return base;
+}
+// 6.12：追加只有一个状态，选号页与记录页点同一个按钮做同一件事：整组对齐
 function toggleAppend(){
-  const panelOpen = hp.classList.contains('show');
-  // 选号页（记录面板关着）：只影响下一张票
-  if(!panelOpen){
-    state.append = !state.append; saveAppend();
-    updateAppendBtn(); updatePriceHint();
-    toast(state.append ? '已开启追加，新票按追加计价' : '已关闭追加');
-    return;
-  }
-  // 记录页（面板打开）：批量切换当前彩种全部大乐透记录
-  const isStar = state.view === 'star'; const targetList = isStar ? state.starList : state.list;
-  const d = targetList.filter(i=>i.type==='dlt');
+  const isStar = state.view === 'star';
+  const list = isStar ? state.starList : state.list;
+  const d = list.filter(i=>i.type==='dlt');
   const allAppend = d.length>0 && d.every(i=>i.isAppend);
   const t = !(allAppend && state.append);
   state.append = t; saveAppend();
-  targetList.forEach(i=>{ if(i.type==='dlt') i.isAppend = t; });
+  list.forEach(i=>{ if(i.type==='dlt') i.isAppend = t; });
   // 6.12：组一注也跟着追加开关走
   if(grpStore.dlt){ grpStore.dlt.append = t; grpSave(); }
   save(); updateAppendBtn(); renderList(); updatePriceHint();
@@ -2451,6 +2466,7 @@ function kjViewOn(type){
             && kj.view===state.view && kj.mode===state.mode);
 }
 function renderList(){
+  alignDltAppend();   // 6.12：渲染前先把大乐透追加状态对齐（唯一真源）
   const isStar = state.view === 'star'; const sourceList = isStar ? state.starList : state.list;
   const d = sourceList.filter(i=>i.type===state.type&&i.mode===state.mode);
   const prevScrollTop = hl.scrollTop;
