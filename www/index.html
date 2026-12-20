@@ -2327,17 +2327,22 @@ function grpFreqText(g){
   if(fill.length) s += (s?' · ':'') + '补 ' + fill.map(o=>pad2(o.n)).join(' ');
   return s || '—';
 }
+// 6.12：回填到选号区＝还原这张票的选号状态，再上滑收起面板回到选号区
+function fillBackToSelect(numbers, isLucky, appendVal){
+  state.sel = JSON.parse(JSON.stringify(numbers));
+  state.locked = {}; state.hasTriggerRandom = false;
+  state.isLucky = !!isLucky;
+  if (state.type === 'dlt') {                 // 精确还原：真就开，假就关
+    try { localStorage.setItem(appendKey('single'), appendVal ? '1' : '0'); } catch(e) {}
+    if (state.mode === 'single') state.append = !!appendVal;
+  }
+  render(); updatePriceHint(); updateAppendBtn();          // 先把底下选号区画好
+  closeRecordPanel(() => { toast('已回填到选号区'); });     // 再收起面板，收完提示
+}
 function grpFill(){
   const g=grpBet(); if(!g) return;
-  const cfg=LOT[state.type];
   state.mode='single';
-  state.sel={}; state.locked={}; state.hasTriggerRandom=false;
-  cfg.groups.forEach((gr,i)=>{ state.sel[gr.id]=(i===0?g.red:g.blue).slice(); });
-  if(state.type==='dlt' && g.append){ state.append=true; saveAppend(); }
-  render(); updatePriceHint(); updateAppendBtn();
-  hp.classList.remove('show'); hb.classList.remove('active'); mp.classList.remove('hidden');
-  lockPage(false);
-  toast('已回填到选号区');
+  fillBackToSelect({ red:g.red.slice(), blue:g.blue.slice() }, false, !!g.append);
 }
 // 这注的滑动：左滑加入收藏、右滑删除，不带长按菜单
 function grpSwipe(hi){
@@ -2722,18 +2727,9 @@ function bindSwipe(item){
               toast('获取数据失败');
               return;
             }
-            state.sel = JSON.parse(JSON.stringify(activeItem.numbers));
-            state.locked = {};
-            state.hasTriggerRandom = false;
-            state.isLucky = activeItem.isLucky || false;
-            // 6.12：写回那条票自己所属模式的开关；模式一致才动界面按钮
-            if(activeItem.type==='dlt'){
-              const m = activeItem.mode || state.mode;
-              try{ localStorage.setItem(appendKey(m), activeItem.isAppend?'1':'0'); }catch(e){}
-              if(m===state.mode){ state.append = !!activeItem.isAppend; updateAppendBtn(); }
-            }
-            render();
-            toast('✅ 已回填至选号区');
+            // 6.12：与筛选卡回填同一套逻辑（还原号码/追加，上滑收起回选号区）
+            fillBackToSelect(activeItem.numbers, activeItem.isLucky || false,
+                             activeItem.type==='dlt' ? !!activeItem.isAppend : false);
           }, 50);
         };
         const chCancel = (ev) => {
@@ -2853,6 +2849,38 @@ hb.addEventListener('touchend', e => {
     if (hp.classList.contains('show')) { renderList(); updateAppendBtn(); }
   }
 });
+// 6.12：关记录面板的唯一实现（上滑动画 + 收尾），收起按钮与「回填」共用
+function closeRecordPanel(onDone){
+  const finish = () => {
+    if (!hp.classList.contains('closing')) return;
+    hp.classList.remove('closing');
+    hp.classList.remove('show');
+    hp.style.animation = '';
+    hb.classList.remove('active');
+    mp.classList.remove('hidden');
+    lockPage(false);   // 关面板，整页恢复滚动
+    document.getElementById('bottom-btns').style.display = 'flex';
+    btnsCollapse();    // 底部按钮回到折叠态
+    updateAppendBtn();
+    if (state.type !== 'qxc') {
+      requestAnimationFrame(() => { requestAnimationFrame(() => { renderPreviewArea(LOT[state.type]); renderNormalSelectGrid(LOT[state.type]); }); });
+    }
+    if (onDone) onDone();
+  };
+  if (!hp.classList.contains('show')) {   // 面板本来没开：直接收尾
+    hp.classList.remove('closing'); hp.style.animation = '';
+    hb.classList.remove('active'); mp.classList.remove('hidden'); lockPage(false);
+    document.getElementById('bottom-btns').style.display = 'flex';
+    btnsCollapse(); updateAppendBtn();
+    if (onDone) onDone();
+    return;
+  }
+  hp.style.animation = 'none';
+  hb.classList.remove('active');
+  hp.classList.add('closing');
+  hp.addEventListener('animationend', () => finish(), { once: true });
+  setTimeout(() => { if (hp.classList.contains('closing')) finish(); }, 260);
+}
 hb.onclick = (e) => {
   if (Date.now() < hbTapGuardUntil) { e.preventDefault(); e.stopPropagation(); return; }
   if (hp.classList.contains('show') && !hb.classList.contains('active')) {
@@ -2861,26 +2889,7 @@ hb.onclick = (e) => {
     hb.classList.remove('active');
   }
   if(hp.classList.contains('show')){
-    hp.style.animation = 'none';
-    hb.classList.remove('active');
-    hp.classList.add('closing');
-    const finishClose = () => {
-      if (!hp.classList.contains('closing')) return;
-      hp.classList.remove('closing');
-      hp.classList.remove('show');
-      hp.style.animation = '';
-      hb.classList.remove('active');
-      mp.classList.remove('hidden');
-      lockPage(false);   // 6.12：关面板，整页恢复滚动
-      document.getElementById('bottom-btns').style.display='flex';
-      btnsCollapse();
-      updateAppendBtn();
-      if (state.type !== 'qxc') {
-        requestAnimationFrame(() => { requestAnimationFrame(() => { renderPreviewArea(LOT[state.type]); renderNormalSelectGrid(LOT[state.type]); }); });
-      }
-    };
-    hp.addEventListener('animationend', finishClose, { once: true });
-    setTimeout(() => { if (hp.classList.contains('closing')) finishClose(); }, 260);
+    closeRecordPanel();
   }else{
     hp.classList.remove('closing');
     hp.style.animation = '';
