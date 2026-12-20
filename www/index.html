@@ -1003,13 +1003,22 @@ function toggleAppend(){
   const list = isStar ? state.starList : state.list;
   const d = list.filter(i=>i.type==='dlt');
   const allAppend = d.length>0 && d.every(i=>i.isAppend);
-  const t = !(allAppend && state.append);
+  // 6.12：票为空时退化成纯开关翻转，否则「关」永远关不掉
+  const t = d.length ? !(allAppend && state.append) : !state.append;
+  // 6.12：先数真正被改了几处，再据此挑文案
+  let changed = 0;
+  list.forEach(i=>{ if(i.type==='dlt' && !!i.isAppend!==t){ i.isAppend=t; changed++; } });
+  // 6.12：口径与总价一致——筛选收起时不算这一条（append 照样同步，只是不报）
+  const grpChanged = grpInTotal() && !!grpStore.dlt && !!grpStore.dlt.append!==t;
   state.append = t; saveAppend();
-  list.forEach(i=>{ if(i.type==='dlt') i.isAppend = t; });
   // 6.12：组一注也跟着追加开关走
   if(grpStore.dlt){ grpStore.dlt.append = t; grpSave(); }
   save(); updateAppendBtn(); renderList(); updatePriceHint();
-  toast(d.length ? (t ? ('已把 '+d.length+' 条记录改为追加') : '已取消全部追加') : (t?'已开启追加，新票同样追加':'已关闭追加'));
+  const unit = isStar ? '收藏' : '记录';
+  const n = changed + (grpChanged ? 1 : 0);
+  const tail = grpChanged ? '（含组一注）' : '';
+  if(n > 0) toast((t ? '已把 '+n+' 条'+unit+'改为追加' : '已取消 '+n+' 条'+unit+'追加') + tail);
+  else      toast(t ? '已开启追加，新票按追加计价' : '已关闭追加');
 }
 function cnNum(n){   // 6.12：复制文本的「第N注」中文数字
   const dg=['零','一','二','三','四','五','六','七','八','九'];
