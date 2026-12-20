@@ -597,7 +597,9 @@ function safeLoad(key, fallback){
     return fallback;
   }
 }
-function readAppend(){ try{ return localStorage.getItem('solo_lotto_append_v1')==='1'; }catch(e){ return false; } }
+// 6.12：追加开关按「单式/复式」各存一份，互不覆盖。单式沿用旧 key，老设置不丢
+function appendKey(mode){ return 'solo_lotto_append_v1' + (mode==='multi' ? '_multi' : ''); }
+function readAppend(mode){ try{ return localStorage.getItem(appendKey(mode || state.mode))==='1'; }catch(e){ return false; } }
 
 // ===== 6.1：记录 id 改为「时间戳+自增」，杜绝同毫秒碰撞 =====
 let __uid = 0;
@@ -605,7 +607,7 @@ const newId = () => Date.now().toString(36) + '-' + (++__uid).toString(36);
 
 let state={
   type:'ssq', mode:'single', sel:{}, locked:{}, hasTriggerRandom:false,
-  append: readAppend(),
+  append: readAppend('single'),
   qxcLocked:[false,false,false,false,false,false,false], qxcActive:{group:'orange',pos:0},
   list: safeLoad('solo_lotto_v24', []),
   starList: safeLoad('solo_lotto_star_v24', []),
@@ -653,7 +655,7 @@ function calcPrice(type,bets,isAppend){
   return bets*unit;
 }
 function currentAppend(){ return state.type==='dlt' && !!state.append; }
-function saveAppend(){ try{ localStorage.setItem('solo_lotto_append_v1', state.append?'1':'0'); }catch(e){} }
+function saveAppend(){ try{ localStorage.setItem(appendKey(state.mode), state.append?'1':'0'); }catch(e){} }
 const MAX_BETS=10000, MAX_AMOUNT=20000;
 function updatePriceHint(){
   const pr=document.getElementById('pr'); if(!pr) return;
@@ -933,8 +935,10 @@ function confirmSel(){
     const bets=calcBets();
     if(bets<=0){ toast('请先完成选号'); return; }
     if(bets>MAX_BETS){ toast('单票最多 '+MAX_BETS+' 注，请减少选号'); return; }
-    // 6.12：追加状态跟随整组基准，不再单独看 state.append
-    const isAppend = state.type==='dlt' ? dltAppendBase(state.list) : currentAppend();
+    // 6.12：追加状态跟随「本模式」基准；本模式没票时读该模式自己的开关
+    const isAppend = state.type==='dlt'
+      ? !!(dltAppendBase(state.list, state.mode) ?? readAppend(state.mode))
+      : currentAppend();
     const price=calcPrice(state.type,bets,isAppend);
     if(price>MAX_AMOUNT){ toast('单票金额上限 '+MAX_AMOUNT+' 元，请减少选号'); return; }
     const rec={
@@ -976,11 +980,11 @@ function updateAppendBtn(){
   ap.classList.toggle('ck', !!state.append);
 }
 /* 6.12：大乐透追加「唯一真源」
-   基准＝当前列表（记录/收藏各自独立）里最后创建那条的 isAppend；空列表才用 state.append。
-   任何时刻记录与 state.append 不一致，一律按基准覆盖，杜绝 2+2+3 这种 7 元混合。 */
-function dltAppendBase(list){
-  const d = list.filter(i=>i.type==='dlt');
-  if(!d.length) return !!state.append;
+   基准＝当前列表、当前模式（单式/复式各自独立）里最后创建那条的 isAppend；
+   本模式没有票则返回 null，由调用方读该模式自己的开关，绝不借用另一模式。 */
+function dltAppendBase(list, mode){
+  const d = list.filter(i=>i.type==='dlt' && i.mode===mode);
+  if(!d.length) return null;
   let last=null;
   d.forEach(i=>{ if(!last || (i.createdAt||0) >= (last.createdAt||0)) last=i; });
   return !!last.isAppend;
@@ -989,11 +993,13 @@ function alignDltAppend(){
   if(state.type!=='dlt') return !!state.append;
   const isStar = state.view === 'star';
   const list = isStar ? state.starList : state.list;
-  const base = dltAppendBase(list);
+  const d = list.filter(i=>i.type==='dlt' && i.mode===state.mode);
+  const base = d.length ? dltAppendBase(list, state.mode) : readAppend(state.mode);
   let dirty=false;
-  list.forEach(i=>{ if(i.type==='dlt' && !!i.isAppend!==base){ i.isAppend=base; dirty=true; } });
+  d.forEach(i=>{ if(!!i.isAppend!==base){ i.isAppend=base; dirty=true; } });
   if(!!state.append!==base){ state.append=base; saveAppend(); updateAppendBtn(); dirty=true; }
-  if(grpStore.dlt && !!grpStore.dlt.append!==base){ grpStore.dlt.append=base; grpSave(); dirty=true; }
+  // 6.12：组一注属于单式域，只在单式下同步
+  if(state.mode==='single' && grpStore.dlt && !!grpStore.dlt.append!==base){ grpStore.dlt.append=base; grpSave(); dirty=true; }
   if(dirty) save();
   return base;
 }
@@ -1001,18 +1007,18 @@ function alignDltAppend(){
 function toggleAppend(){
   const isStar = state.view === 'star';
   const list = isStar ? state.starList : state.list;
-  const d = list.filter(i=>i.type==='dlt');
+  const d = list.filter(i=>i.type==='dlt' && i.mode===state.mode);
   const allAppend = d.length>0 && d.every(i=>i.isAppend);
   // 6.12：票为空时退化成纯开关翻转，否则「关」永远关不掉
   const t = d.length ? !(allAppend && state.append) : !state.append;
-  // 6.12：先数真正被改了几处，再据此挑文案
+  // 6.12：先数真正被改了几处，再据此挑文案（只算当前模式的票）
   let changed = 0;
-  list.forEach(i=>{ if(i.type==='dlt' && !!i.isAppend!==t){ i.isAppend=t; changed++; } });
-  // 6.12：口径与总价一致——筛选收起时不算这一条（append 照样同步，只是不报）
-  const grpChanged = grpInTotal() && !!grpStore.dlt && !!grpStore.dlt.append!==t;
+  list.forEach(i=>{ if(i.type==='dlt' && i.mode===state.mode && !!i.isAppend!==t){ i.isAppend=t; changed++; } });
+  // 6.12：口径与总价一致——组一注只在单式域、且展开时才算这一条
+  const grpChanged = state.mode==='single' && grpInTotal() && !!grpStore.dlt && !!grpStore.dlt.append!==t;
   state.append = t; saveAppend();
-  // 6.12：组一注也跟着追加开关走
-  if(grpStore.dlt){ grpStore.dlt.append = t; grpSave(); }
+  // 6.12：组一注也跟着追加开关走（复式页不动它）
+  if(state.mode==='single' && grpStore.dlt){ grpStore.dlt.append = t; grpSave(); }
   save(); updateAppendBtn(); renderList(); updatePriceHint();
   const unit = isStar ? '收藏' : '记录';
   const n = changed + (grpChanged ? 1 : 0);
@@ -2720,7 +2726,12 @@ function bindSwipe(item){
             state.locked = {};
             state.hasTriggerRandom = false;
             state.isLucky = activeItem.isLucky || false;
-            if(activeItem.type==='dlt'){ state.append = !!activeItem.isAppend; saveAppend(); updateAppendBtn(); }
+            // 6.12：写回那条票自己所属模式的开关；模式一致才动界面按钮
+            if(activeItem.type==='dlt'){
+              const m = activeItem.mode || state.mode;
+              try{ localStorage.setItem(appendKey(m), activeItem.isAppend?'1':'0'); }catch(e){}
+              if(m===state.mode){ state.append = !!activeItem.isAppend; updateAppendBtn(); }
+            }
             render();
             toast('✅ 已回填至选号区');
           }, 50);
