@@ -1076,8 +1076,8 @@ function buildCopyText(){
     }
   }
 
-  // 👈 普通多行：每条一行带「第N注：」前缀（行首），大乐透追加带 [追加]
-  const lines = items.map((item,i) => '第' + cnNum(i+1) + '注：' + betOneLine(item));
+  // 👈 普通多行：多于一条才带「第N注：」前缀，只有一注就直接给号码；大乐透追加带 [追加]
+  const lines = items.map((item,i) => (items.length > 1 ? '第' + cnNum(i+1) + '注：' : '') + betOneLine(item));
   
   return head+'\n'+lines.join('\n');
 }
@@ -1120,26 +1120,47 @@ const LV_SSQ = ['','一等奖','二等奖','三等奖','四等奖','五等奖','
 const LV_DLT = ['','一等奖','二等奖','三等奖','四等奖','五等奖','六等奖','七等奖'];
 const LV_QXC = ['','一等奖','二等奖','三等奖','四等奖','五等奖','六等奖'];
 
-// 开奖日历：双色球 二/四/日 21:15，大乐透 一/三/六 21:25，七星彩 二/五/日 21:25
-// 三个彩种均为开奖日 20:00 停售，停售到接口更新之间比对的是上一期
+// 开奖日历：双色球 二/四/日 20:00 停售、21:15 开奖；大乐透 一/三/六 21:00 停售、21:25 开奖；七星彩 二/五/日 21:00 停售、21:25 开奖
+// 体彩三款游戏自 2023-01-01 起止售由 20:00 调到 21:00、开奖由 20:25 调到 21:25（2022-12-21 公告）
+// 停售到接口更新之间比对的是上一期
 const DRAW_CAL = {
-  ssq: { days: [0,2,4], h: 21, m: 15 },
-  dlt: { days: [1,3,6], h: 21, m: 25 },
-  qxc: { days: [0,2,5], h: 21, m: 25 }
+  ssq: { days: [0,2,4], stop: [20,0], h: 21, m: 15 },
+  dlt: { days: [1,3,6], stop: [21,0], h: 21, m: 25 },
+  qxc: { days: [0,2,5], stop: [21,0], h: 21, m: 25 }
 };
+// 今天（本地）的 YYYY-MM-DD
+function ymdLocal(ts){
+  const d = new Date(ts);
+  return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+}
+// 开奖日的「关注期」：当天停售时刻起，到当天结束。不判数据，只判时间
 function drawWindow(type, ts){
   const s = DRAW_CAL[type];
   if(!s) return null;
   const d = new Date(ts);
   if(s.days.indexOf(d.getDay()) < 0) return null;
-  const stop = new Date(d); stop.setHours(20,0,0,0);
+  const stopAt = s.stop || [20,0];
+  const stop = new Date(d); stop.setHours(stopAt[0], stopAt[1], 0, 0);
+  if(ts < stop.getTime()) return null;
   const open = new Date(d); open.setHours(s.h, s.m, 0, 0);
-  const ready = open.getTime() + 15*60000;      // 开奖后留 15 分钟给接口更新
-  if(ts < stop.getTime() || ts >= ready) return null;
   return {
-    pending: ts < open.getTime(),
+    stopTs: stop.getTime(),
+    openTs: open.getTime(),
     hhmm: String(s.h).padStart(2,'0') + ':' + String(s.m).padStart(2,'0')
   };
+}
+// 关注期内到底该说什么：数据到了就什么都不说，没到才提示
+// draw 是最新一期；接口两个源都带开奖日期，用「日期是不是今天」判断本期开没开，不靠时间去猜
+// 返回 null → 正常比对；{phase:'pending'} → 停售到开奖之间，比对上一期并提示；{phase:'nodata'} → 已过开奖时刻仍没本期数据
+function drawPhase(type, draw, ts){
+  const w = drawWindow(type, ts);
+  if(!w) return null;
+  const today = ymdLocal(ts);
+  const d = draw || {};
+  const hasNum = (d.front || []).length > 0;
+  if(ts < w.openTs) return { phase:'pending', hhmm:w.hhmm };
+  if(hasNum && d.date && d.date >= today) return null;   // 本期号码已开出
+  return { phase:'nodata', hhmm:w.hhmm };
 }
 
 function nativePlugins(){ try{ return (window.Capacitor && window.Capacitor.Plugins) || null; }catch(e){ return null; } }
@@ -2075,11 +2096,12 @@ function kjApply(idx, list, withToast){
       per[item.id] = { top: top, count: c, money: m };
     });
   }
+  const ph = (idx === 0) ? drawPhase(state.type, draw, Date.now()) : null;
   kj = { draw: draw, per: per, sum: sum, money: total, noLevel: !hasLevel,
          idx: idx, isLatest: idx === 0,
          view: state.view, mode: state.mode,
          ts: kjTs || (kj && kj.ts) || Date.now(),
-         warn: (idx === 0) ? drawWindow(state.type, Date.now()) : null };
+         warn: (ph && ph.phase === 'pending') ? ph : null };
   renderList();
   if(!withToast) return;
   if(!hasNum){ toast('第 ' + draw.issue + ' 期开奖数据还没发布，请稍后再试'); return; }
@@ -2088,7 +2110,9 @@ function kjApply(idx, list, withToast){
   let msg;
   if(t) msg = '第' + draw.issue + '期 · ' + t;
   else msg = (idx === 0) ? ('第' + draw.issue + '期 · 未中奖') : ('已比对 第' + draw.issue + '期');
-  if(kj.warn && kj.warn.pending) msg = '本期 ' + kj.warn.hhmm + ' 才开奖，比对的是 ' + msg;
+  if(kj.warn){
+    msg = '本期 ' + kj.warn.hhmm + ' 才开奖，比对的是 ' + msg;
+  }
   toast(msg);
 }
 
@@ -2142,8 +2166,17 @@ async function doCheck(){
       return;
     }
     const list10 = got.list;
-    if(!(list10[0].front||[]).length){
-      kjStatSet(state.type, '第 ' + list10[0].issue + ' 期开奖数据还没发布，稍后再点核对');
+    const d0 = list10[0];
+    const ph = drawPhase(state.type, d0, Date.now());
+    // 已过开奖时刻、本期还没出号：不拿上一期硬比，直接拦住，屏幕上原来的结果原样留着
+    if(ph && ph.phase === 'nodata'){
+      kjStatSet(state.type, '本期开奖数据还没发布，稍后再点核对');
+      toast('本期开奖数据还没发布，稍后再点核对');
+      renderList();
+      return;
+    }
+    if(!(d0.front||[]).length){
+      kjStatSet(state.type, '第 ' + d0.issue + ' 期开奖数据还没发布，稍后再点核对');
       toast('本期开奖数据还没发布，请稍后再试');
       renderList();
       return;
@@ -2151,10 +2184,15 @@ async function doCheck(){
     // 每次核对都回到最新一期
     kjAll = { list: list10, idx: 0 };
     kjTs = got.ts;
-    // 接口最新一期比历史文件里的还旧：说明本期还没更新出来
-    const hl = HIST && HIST[state.type] && HIST[state.type].last;
-    if(hl && Number(list10[0].issue) < Number(hl)){
-      kjStatSet(state.type, '第 ' + hl + ' 期开奖数据还没发布，现在显示第 ' + list10[0].issue + ' 期');
+    // 顶部状态行只兜「日期缺失、只能拿期号比」这一种；其余由卡片内提示负责
+    if(ph) kjStat = null;
+    else if(!d0.date){
+      const hl = HIST && HIST[state.type] && HIST[state.type].last;
+      if(hl && Number(d0.issue) < Number(hl)){
+        kjStatSet(state.type, '第 ' + hl + ' 期开奖数据还没发布，现在显示第 ' + d0.issue + ' 期');
+      }else{
+        kjStat = null;
+      }
     }else{
       kjStat = null;
     }
@@ -2181,9 +2219,7 @@ function buildKjCard(){
 
   if(kj.warn){
     const w = document.createElement('div'); w.className = 'kjwarn';
-    w.textContent = kj.warn.pending
-      ? ('本期 ' + kj.warn.hhmm + ' 才开奖，现在比对的是第 ' + d.issue + ' 期；若你持有下一期的票，请开奖后再核对')
-      : '本期刚开奖，官方数据可能还没更新完，稍等几分钟再核对一次';
+    w.textContent = '本期 ' + kj.warn.hhmm + ' 才开奖，现在比对的是第 ' + d.issue + ' 期；若你持有下一期的票，请开奖后再核对';
     wrap.appendChild(w);
   }
 
@@ -3190,9 +3226,9 @@ const DJ_PULL       = 60;
 
 const DJ = { open:false, type:'ssq', idx:0, cache:{}, failAt:{}, busy:{}, tried:{}, histList:{}, histReady:false };
 
+// 任一彩种处于开奖日关注期（停售到当天结束）→ 缓存只留 60 秒，好让新数据尽快进来
 function djInWindow(ts){
-  const d = new Date(ts), m = d.getHours()*60 + d.getMinutes();
-  return m >= 20*60+30 && m <= 23*60+30;
+  return !!(drawWindow('ssq', ts) || drawWindow('dlt', ts) || drawWindow('qxc', ts));
 }
 function djTtl(){ return djInWindow(Date.now()) ? DJ_TTL_WINDOW : DJ_TTL_IDLE; }
 
