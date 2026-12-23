@@ -1484,30 +1484,32 @@ function hcLookup(item){
 function doDupCheck(extraNote){
   const src=(state.view==='star') ? state.starList : state.list;
   const list=src.filter(i=>i.type===state.type && i.mode===state.mode);
-  // 6.12：筛选出来的「组一注」也算一条准记录，一起查重
-  const gi = (grpShow() && grpBet()) ? grpItem() : null;
-  const all = gi ? list.concat([gi]) : list;
-  const res={}; let h1=0,h2=0,scanned=0,skipped=0,grpHit=false;
+  // 6.12：筛选三类里已生成的那几注都算准记录，一起查重
+  const gis = grpShow() ? grpBetItems() : [];
+  const gids = gis.map(it=>it.id);
+  const all = gis.length ? list.concat(gis) : list;
+  const res={}; let h1=0,h2=0,scanned=0,skipped=0,grpHit=0;
   all.forEach(it=>{
     if(hcBetCount(it)>20000){ skipped++; return; }
     scanned++;
     const r=hcLookup(it);
-    if(r){ res[it.id]=r; if(r.lv===1) h1++; else h2++; if(gi && it.id===gi.id) grpHit=true; }
+    if(r){ res[it.id]=r; if(r.lv===1) h1++; else h2++; if(gids.indexOf(it.id)>=0) grpHit++; }
   });
   dupMark=res;
   hcOpen=true;
   renderList();
   const h=HIST&&HIST[state.type];
   const tail=h ? ('（历史 '+h.count+' 期，至第 '+h.last+' 期）'+(extraNote?' · '+extraNote:'')) : '';
+  const gN=gis.length;
   if(!scanned){ toast(skipped?'记录注数过多，已跳过':'当前没有可查重的记录'); return; }
   if(h1||h2){
     const parts=[];
     if(h1) parts.push(h1+' 条一等');
     if(h2) parts.push(h2+' 条二等');
-    const gtxt = grpHit ? '（其中筛选那注命中）' : '';
+    const gtxt = grpHit ? (gN>1 ? '（其中筛选 '+gN+' 注里 '+grpHit+' 注命中）' : '（其中筛选 1 注命中）') : '';
     toast('⚠️ '+scanned+' 条记录中，'+parts.join('、')+'与历史开奖号重复'+tail+gtxt);
   }else{
-    toast('✅ '+scanned+' 条记录'+(gi?'（含筛选那注）':'')+'，无历史一等/二等重号'+tail);
+    toast('✅ '+scanned+' 条记录'+(gN?'（含筛选 '+gN+' 注）':'')+'，无历史一等/二等重号'+tail);
   }
 }
 function hcOn(){ return hcOpen && Object.keys(dupMark).length>0; }
@@ -2083,19 +2085,23 @@ function kjMoneyText(v){
   return '¥' + Math.round(v);
 }
 
-function kjSumText(sum, type, total){
+function kjSumText(sum, type, total, gN){
   const lvs = Object.keys(sum).map(Number).filter(lv=>lv>0 && sum[lv]>0).sort((a,b)=>a-b);
   if(!lvs.length) return '';
   let s = '中 ' + lvs.map(lv => sum[lv] + ' 注' + kjLvName(lv, type)).join(' + ');
-  if(total > 0) s += ' · 合计 ' + kjMoneyText(total);
+  if(total > 0){
+    s += ' · 合计 ' + kjMoneyText(total);
+    if(gN>0) s += '（含筛选 '+gN+' 注）';
+  }
   return s;
 }
 
 // 6.5：把「某一期」的比对结果算出来并重绘
 // withToast=false 用于切换期号后的静默重绘
-function kjApply(idx, list, withToast){
+function kjApply(idx, list, withToast, fromCheck){
   if(!kjAll || !kjAll.list || !kjAll.list[idx]) return;
   const draw = kjAll.list[idx];
+  const prevIssue = (kj && kj.draw) ? kj.draw.issue : null;
   const hasNum = (draw.front||[]).length > 0;
   const hasLevel = (draw.levels||[]).some(l => (l.count||0) > 0 || (l.money||0) > 0);
   const per = {}, sum = {};
@@ -2115,16 +2121,29 @@ function kjApply(idx, list, withToast){
     });
   }
   const ph = (idx === 0) ? drawPhase(state.type, draw, Date.now()) : null;
+  // 6.12：这次核对里参与核对的筛选注数（0～3）
+  const gN = GRP_SLOT.filter(k=> per['grp_'+state.type+':'+k] ).length;
   kj = { draw: draw, per: per, sum: sum, money: total, noLevel: !hasLevel,
-         idx: idx, isLatest: idx === 0,
+         idx: idx, isLatest: idx === 0, gN: gN,
          view: state.view, mode: state.mode,
          ts: kjTs || (kj && kj.ts) || Date.now(),
          warn: (ph && ph.phase === 'pending') ? ph : null };
+  // 6.12：点核对时，若三类里有一注奖金更高、且用户没手动切过 → 自动切到那一类
+  if(fromCheck && hasNum && hasLevel){
+    if(prevIssue && prevIssue !== draw.issue) grpKindPin[state.type] = null;   // 换期了，解除「不再拽」
+    const t0 = state.type;
+    const cand = GRP_SLOT.map(k=>({ k:k, m:((per['grp_'+t0+':'+k]||{}).money)||0 }))
+                         .filter(o=>o.m>0).sort((a,b)=>b.m-a.m);
+    const curK = grpKind[t0] || 'max';
+    if(cand.length && cand[0].k !== curK && !grpKindPin[t0]){
+      grpKind[t0] = cand[0].k; grpSave();
+    }
+  }
   renderList();
   if(!withToast) return;
   if(!hasNum){ toast('第 ' + draw.issue + ' 期开奖数据还没发布，请稍后再试'); return; }
   if(!hasLevel){ toast('第' + draw.issue + '期 · 奖级明细官方尚未发布，稍后再核对'); return; }
-  const t = kjSumText(sum, draw.type, total);
+  const t = kjSumText(sum, draw.type, total, gN);
   let msg;
   if(t) msg = '第' + draw.issue + '期 · ' + t;
   else msg = (idx === 0) ? ('第' + draw.issue + '期 · 未中奖') : ('已比对 第' + draw.issue + '期');
@@ -2154,6 +2173,7 @@ function openKjPicker(){
       const isStar = state.view === 'star';
       const cur = (isStar ? state.starList : state.list).filter(x=>x.type===state.type && x.mode===state.mode);
       grpIntoKj(cur);   // 6.12：换期号时组一注一起重算
+      grpKindPin[state.type] = null;   // 6.12：换期号解除「不再拽」，下一期重新允许自动切
       kjAll.idx = i;
       kjApply(i, cur, true);
     };
@@ -2214,7 +2234,7 @@ async function doCheck(){
     }else{
       kjStat = null;
     }
-    kjApply(0, list, true);
+    kjApply(0, list, true, true);
     maybeWinFeedback();   // 6.6：中奖分档震动（切期号查看不触发）
   }catch(e){
     kjStatSet(state.type, '联网失败，稍后再点核对');
@@ -2292,7 +2312,7 @@ function buildKjCard(){
   if(kj.noLevel){
     resTxt = '奖级明细官方尚未发布，稍后再核对'; resCls = 'lose';
   }else{
-    const txt = kjSumText(kj.sum, d.type, kj.money);
+    const txt = kjSumText(kj.sum, d.type, kj.money, kj.gN||0);
     if(txt){ resTxt = txt; resCls = 'win'; }
     else if(kj.isLatest){ resTxt = '本期未中奖'; resCls = 'lose'; }
   }
@@ -2325,6 +2345,8 @@ let grpStore = { ssq:grpBlank(), dlt:grpBlank() };
 let grpOpen  = { ssq:false, dlt:false };
 let grpSeen  = { ssq:false, dlt:false }; // 6.12：这彩种是否出现过「筛选」（出现过就一直留，删到 1 条也不收，删到 0 条才重置）
 let grpKind  = { ssq:'max', dlt:'max' }; // 6.12：当前选中的类别，最多 / 最少 / 反向
+// 6.12：用户手动切过哪类就不再被「核对后自动切到奖金最高」拽走；换期号时清空（只在内存里）
+let grpKindPin = { ssq:null, dlt:null };
 (function(){
   try{
     const o = JSON.parse(localStorage.getItem(GRP_KEY) || 'null');
@@ -2346,7 +2368,8 @@ function grpSlots(t){
   return s;
 }
 // 6.12：当前类别那注（三类各存一注，取哪槽由 grpKind 决定）
-function grpCur(t){ const s=grpSlots(t), g=s[grpKind[t]||'max']; return (g && g.red && g.red.length) ? g : null; }
+function grpSlotBet(t, k){ const s=grpSlots(t), g=s[k || grpKind[t] || 'max']; return (g && g.red && g.red.length) ? g : null; }
+function grpCur(t){ return grpSlotBet(t); }
 function grpBet(){ return grpCur(state.type); }
 // 别的类别里藏着的那注（统计视图里提示一句）
 // 6.12：别的类别里存着的那些注（全部返回，用来在统计视图里提示一句）
@@ -2363,10 +2386,17 @@ function grpKindName(k){ return (GRP_KINDS.filter(p=>p[0]===k)[0]||['','最多']
 // 6.12：出现了就一直留着（删到 1 条不收）；从未到过 2 条则一直不出现
 function grpShow(){ return grpOn() && (!!grpSeen[state.type] || grpAnyBet(state.type)); }
 function grpInTotal(){ return grpShow() && !!grpOpen[state.type] && !!grpBet() && grpList().length>0; }
-function grpItem(){
-  const g=grpBet(); if(!g) return null;
-  return { id:'grp_'+state.type, type:state.type, mode:'single', betCount:1,
+// 6.12：三类各一注，id 按类别分开，查重/核对角标各挂各的
+function grpItem(k){
+  const kind = k || grpKind[state.type] || 'max';
+  const g = grpSlotBet(state.type, kind); if(!g) return null;
+  return { id:'grp_'+state.type+':'+kind, type:state.type, mode:'single', betCount:1,
            isAppend:!!g.append, numbers:{ red:g.red.slice(), blue:g.blue.slice() } };
+}
+// 三类里已生成的全部注（0～3 条），查重和核对都用它
+function grpBetItems(){
+  if(!grpOn()) return [];
+  return GRP_SLOT.map(k=>grpItem(k)).filter(Boolean);
 }
 function grpCounts(items){
   const cfg=LOT[state.type], fg=cfg.groups[0], bg=cfg.groups[1];
@@ -2432,18 +2462,22 @@ function grpGenerate(quiet){
     toast('没有别的组合了'); return;
   }
   // 6.12：只覆盖当前类别那一槽，别的类别那注不动
-  grpSlots(state.type)[grpKind[state.type]||'max']=g;
+  const kindNow = grpKind[state.type]||'max';
+  grpSlots(state.type)[kindNow]=g;
   grpOpen[state.type]=true; grpSave();
-  if(kj && kj.per) delete kj.per['grp_'+state.type];   // 旧核对结果作废
-  delete dupMark['grp_'+state.type];                   // 旧查重结果作废
+  const gid='grp_'+state.type+':'+kindNow;
+  if(kj && kj.per) delete kj.per[gid];   // 旧核对结果作废
+  delete dupMark[gid];                   // 旧查重结果作废
   renderList(); updateBadge();
   if(!quiet) toast('已组出一注');
 }
 // 6.12：切类别只换视图，不生成、不删除；三类各留各的那注
-function grpSetKind(k){
+function grpSetKind(k, manual){
   const t=state.type;
-  if((grpKind[t]||'max')===k) return;
-  grpKind[t]=k; grpSave();
+  if((grpKind[t]||'max')===k){ if(manual) grpKindPin[t]=k, grpSave(); return; }
+  grpKind[t]=k;
+  if(manual) grpKindPin[t]=k;   // 手动切过 → 之后核对不再自动拽走
+  grpSave();
   renderList(); updateBadge();
 }
 function grpClear(){
@@ -2477,7 +2511,7 @@ function grpKindTabs(){
   GRP_KINDS.forEach(p=>{
     const b=document.createElement('b'); b.textContent=p[1];
     if(p[0]===cur) b.className='on';
-    b.onclick=()=>grpSetKind(p[0]);
+    b.onclick=()=>grpSetKind(p[0], true);
     box.appendChild(b);
   });
   return box;
@@ -2684,9 +2718,10 @@ function buildGrpArea(){
 // 核对时把这注也塞进待核对列表，页面自动展开「筛选」
 function grpIntoKj(list){
   if(state.view==='star' || !(state.type==='ssq'||state.type==='dlt')) return list;
-  const g=grpBet(); if(!g) return list;
+  // 6.12：三类里已生成的那几注都参与核对
+  const its=grpBetItems(); if(!its.length) return list;
   grpOpen[state.type]=true; grpSave();
-  list.push(grpItem());
+  its.forEach(it=>list.push(it));
   return list;
 }
 
