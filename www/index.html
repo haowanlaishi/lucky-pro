@@ -191,7 +191,7 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .grp-hd{display:flex;align-items:center;gap:6px}
 .grp-tag{font-size:10px;font-weight:bold;color:#a8761f;background:#fbf3e3;border:1px solid #f0e0c0;border-radius:6px;padding:1px 5px;flex:none}
 .grp-hint{font-size:11px;color:var(--text-light)}
-/* 6.12：筛选三类切换（最多 / 最少 / 反向），样式沿用遗漏弹层的分段控件 */
+/* 6.12：筛选四类切换（最多 / 最少 / 反向），样式沿用遗漏弹层的分段控件 */
 .gkind{display:inline-flex;gap:2px;background:var(--bg-input);border-radius:9px;padding:2px;margin-top:9px}
 .gkind b{font-size:11px;font-weight:bold;color:var(--text-sub);padding:3px 8px;border-radius:7px;cursor:pointer;-webkit-user-select:none;user-select:none}
 .gkind b.on{background:var(--bg-card);color:var(--text-main);box-shadow:0 1px 3px var(--shadow)}
@@ -209,6 +209,12 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .grp-tr{display:flex;align-items:flex-start;gap:6px}
 .grp-tier{flex:0 0 40px;text-align:center;font-size:10px;color:var(--text-light);background:var(--bg-card);border:1px solid var(--border);border-radius:6px;padding:2px 0;margin-top:1px}
 .grp-cs{flex:1;min-width:0;display:flex;flex-wrap:wrap;gap:6px}
+/* 6.12：预览区中间双击 → 最近五期回填的确认条；记录卡上的「近五期」标签 */
+.r5bar{display:flex;align-items:center;gap:10px;margin:-8px 0 12px;padding:8px 12px;background:#fffaf0;border:1px solid #f0e0c0;border-radius:10px;font-size:12px}
+.r5txt{flex:1;line-height:1.45;color:#8a7a58}
+.r5ok{color:#a8761f;font-weight:bold;cursor:pointer;-webkit-user-select:none;user-select:none}
+.r5no{color:var(--text-light);cursor:pointer;-webkit-user-select:none;user-select:none}
+.rec-tag{align-self:flex-start;margin:-4px 0 -2px 2px;font-size:10px;font-weight:bold;color:#8a8f96;background:#f0f1f3;border-radius:6px;padding:0 5px;pointer-events:none;z-index:10}
 .chip{display:inline-flex;align-items:baseline;gap:2px;background:var(--bg-input);border-radius:7px;padding:3px 7px;font-size:12px;font-weight:bold;color:var(--text-main)}
 .chip i{font-style:normal;font-size:10px;font-weight:bold;color:var(--text-light)}
 .grp-note{font-size:11px;color:var(--text-light);margin-top:9px;line-height:1.5}
@@ -1008,7 +1014,7 @@ function alignDltAppend(){
   let dirty=false;
   d.forEach(i=>{ if(!!i.isAppend!==base){ i.isAppend=base; dirty=true; } });
   if(!!state.append!==base){ state.append=base; saveAppend(); updateAppendBtn(); dirty=true; }
-  // 6.12：组一注属于单式域，只在单式下同步（三类各存一注，一起对齐）
+  // 6.12：组一注属于单式域，只在单式下同步（四类各存一注，一起对齐）
   if(state.mode==='single'){
     const gs=grpSlots('dlt'); let ch=false;
     GRP_SLOT.forEach(k=>{ if(gs[k] && !!gs[k].append!==base){ gs[k].append=base; ch=true; } });
@@ -1031,7 +1037,7 @@ function toggleAppend(){
   // 6.12：口径与总价一致——组一注只在单式域、且展开且当前类别有号时才算这一条
   const grpChanged = state.mode==='single' && grpInTotal() && !!grpBet() && !!grpBet().append!==t;
   state.append = t; saveAppend();
-  // 6.12：组一注也跟着追加开关走（复式页不动它；三类各存一注，一起改）
+  // 6.12：组一注也跟着追加开关走（复式页不动它；四类各存一注，一起改）
   if(state.mode==='single'){
     const gs=grpSlots('dlt'); let ch=false;
     GRP_SLOT.forEach(k=>{ if(gs[k]){ gs[k].append=t; ch=true; } });
@@ -1484,7 +1490,7 @@ function hcLookup(item){
 function doDupCheck(extraNote){
   const src=(state.view==='star') ? state.starList : state.list;
   const list=src.filter(i=>i.type===state.type && i.mode===state.mode);
-  // 6.12：筛选三类里已生成的那几注都算准记录，一起查重
+  // 6.12：筛选四类里已生成的那几注都算准记录，一起查重
   const gis = grpShow() ? grpBetItems() : [];
   const gids = gis.map(it=>it.id);
   const all = gis.length ? list.concat(gis) : list;
@@ -2128,7 +2134,7 @@ function kjApply(idx, list, withToast, fromCheck){
          view: state.view, mode: state.mode,
          ts: kjTs || (kj && kj.ts) || Date.now(),
          warn: (ph && ph.phase === 'pending') ? ph : null };
-  // 6.12：点核对时，若三类里有一注奖金更高、且用户没手动切过 → 自动切到那一类
+  // 6.12：点核对时，若四类里有一注奖金更高、且用户没手动切过 → 自动切到那一类
   if(fromCheck && hasNum && hasLevel){
     if(prevIssue && prevIssue !== draw.issue) grpKindPin[state.type] = null;   // 换期了，解除「不再拽」
     const t0 = state.type;
@@ -2331,10 +2337,10 @@ function buildKjCard(){
 
 /* ===== 6.12：「筛选」+「组一注」——从当前彩种单式记录里挑重复最多的号凑一注 ===== */
 const GRP_KEY = 'solo_lotto_grp_v1';
-const GRP_KINDS = [['max','最多'],['min','最少'],['rev','反向']];
-const GRP_SLOT  = ['max','min','rev'];
-// 6.12：三类各存一注 → {max:bet|null, min:bet|null, rev:bet|null}
-function grpBlank(){ return {max:null, min:null, rev:null}; }
+const GRP_KINDS = [['max','最多'],['min','最少'],['rnd','随机'],['rev','反向']];
+const GRP_SLOT  = ['max','min','rnd','rev'];
+// 6.12：四类各存一注 → {max:bet|null, min:bet|null, rnd:bet|null, rev:bet|null}
+function grpBlank(){ return {max:null, min:null, rnd:null, rev:null}; }
 // 兼容旧的单槽数据：{red,blue,append,kind,ts} → 按它自己的类别放进对应槽
 function grpMigrate(v){
   if(!v) return grpBlank();
@@ -2367,7 +2373,7 @@ function grpSlots(t){
   if(!s || Array.isArray(s.red)){ s = grpStore[t] = grpMigrate(s); }
   return s;
 }
-// 6.12：当前类别那注（三类各存一注，取哪槽由 grpKind 决定）
+// 6.12：当前类别那注（四类各存一注，取哪槽由 grpKind 决定）
 function grpSlotBet(t, k){ const s=grpSlots(t), g=s[k || grpKind[t] || 'max']; return (g && g.red && g.red.length) ? g : null; }
 function grpCur(t){ return grpSlotBet(t); }
 function grpBet(){ return grpCur(state.type); }
@@ -2386,14 +2392,14 @@ function grpKindName(k){ return (GRP_KINDS.filter(p=>p[0]===k)[0]||['','最多']
 // 6.12：出现了就一直留着（删到 1 条不收）；从未到过 2 条则一直不出现
 function grpShow(){ return grpOn() && (!!grpSeen[state.type] || grpAnyBet(state.type)); }
 function grpInTotal(){ return grpShow() && !!grpOpen[state.type] && !!grpBet() && grpList().length>0; }
-// 6.12：三类各一注，id 按类别分开，查重/核对角标各挂各的
+// 6.12：四类各一注，id 按类别分开，查重/核对角标各挂各的
 function grpItem(k){
   const kind = k || grpKind[state.type] || 'max';
   const g = grpSlotBet(state.type, kind); if(!g) return null;
   return { id:'grp_'+state.type+':'+kind, type:state.type, mode:'single', betCount:1,
            isAppend:!!g.append, numbers:{ red:g.red.slice(), blue:g.blue.slice() } };
 }
-// 三类里已生成的全部注（0～3 条），查重和核对都用它
+// 四类里已生成的全部注（0～4 条），查重和核对都用它
 function grpBetItems(){
   if(!grpOn()) return [];
   return GRP_SLOT.map(k=>grpItem(k)).filter(Boolean);
@@ -2409,7 +2415,10 @@ function grpCounts(items){
 }
 // 头部那句说明，按类别换词
 function grpKindHint(kind, n){
-  const tail = kind==='min' ? '重复最少的号' : (kind==='rev' ? '没有出现的号' : '重复最多的号');
+  const tail = kind==='min' ? '重复最少的号'
+             : kind==='rev' ? '没有出现的号'
+             : kind==='rnd' ? '随机挑的号'
+             : '重复最多的号';
   return n + ' 注单式里' + tail;
 }
 // 1..max 的完整号池，取不到的按 0 次算（反向要用）
@@ -2422,7 +2431,7 @@ function grpShuffle(a){
   for(let i=a.length-1; i>0; i--){ const j=Math.floor(Math.random()*(i+1)); const t=a[i]; a[i]=a[j]; a[j]=t; }
   return a;
 }
-// 按类别取号：最多=频次降序；最少=只取出现过的号按频次升序；反向=0 次池随机，不够用 1 次补
+// 按类别取号：最多=频次降序；最少=只取出现过的号按频次升序；随机=出现过号等概率随机；反向=0 次池随机
 function grpPick(counts, cfg, gi, need, kind){
   if(kind === 'rev'){
     const all = grpAllNums(counts, cfg, gi);
@@ -2433,7 +2442,11 @@ function grpPick(counts, cfg, gi, need, kind){
   }
   const arr = Object.keys(counts).map(k=>({ n:+k, c:counts[k] }));
   let pool;
-  if(kind === 'min'){
+  if(kind === 'rnd'){
+    // 只从出现过的号里等概率抽；不够再用全池没出现过的号补
+    pool = grpShuffle(arr.filter(o=>o.c>0));
+    if(pool.length < need) pool = pool.concat(grpShuffle(grpAllNums(counts,cfg,gi).filter(o=>o.c===0)));
+  }else if(kind === 'min'){
     pool = arr.filter(o=>o.c>0).sort((a,b)=> (a.c-b.c) || (Math.random()-0.5));
     // 理论上够用（≥2 注时），兜底才动 0 次的号
     if(pool.length < need) pool = pool.concat(grpShuffle(grpAllNums(counts,cfg,gi).filter(o=>o.c===0)));
@@ -2471,7 +2484,7 @@ function grpGenerate(quiet){
   renderList(); updateBadge();
   if(!quiet) toast('已组出一注');
 }
-// 6.12：切类别只换视图，不生成、不删除；三类各留各的那注
+// 6.12：切类别只换视图，不生成、不删除；四类各留各的那注
 function grpSetKind(k, manual){
   const t=state.type;
   if((grpKind[t]||'max')===k){ if(manual) grpKindPin[t]=k, grpSave(); return; }
@@ -2489,7 +2502,7 @@ function grpFreqText(g){
   const kind=g.kind||'max';
   // 6.12：红蓝各出一段，用 ｜ 隔开（「最少」也带上蓝球；反向不再提「全新号码」）
   const side=(nums, cc)=>{
-    if(kind==='rev'){
+    if(kind==='rev' || kind==='rnd'){
       // 6.12：和最多/最少同一套写法，×0 就是记录里没出现过
       return nums.map(n=>pad2(n)+'×'+(cc[n]||0)).join(' ') || '—';
     }
@@ -2504,7 +2517,7 @@ function grpFreqText(g){
   };
   return side(g.red, cf) + ' ｜ ' + side(g.blue, cb);
 }
-// 6.12：三类切换的分段控件
+// 6.12：四类切换的分段控件
 function grpKindTabs(){
   const box=document.createElement('div'); box.className='gkind';
   const cur=grpKind[state.type]||'max';
@@ -2624,10 +2637,36 @@ function buildGrpFreq(){
   card.appendChild(grpKindTabs());
   // 一个号码 chip
   const mkChip=(n)=>{ const el=document.createElement('span'); el.className='chip'; el.textContent=pad2(n); return el; };
-  // 每一组号：三类统一按次数分档（最多从高到低、最少从低到高、反向从 0 次往上），档内全列、不带 ×N
+  // 每一组号：最多/最少/反向按次数分档（档内全列）；随机一档「出现过」
   const mkRow=(gi, label)=>{
     const g=cfg.groups[gi], need=g.count;
     const counts = gi===0 ? cf : cb;
+    // 渲染：组别 | 档位标签 | 号码区（换行后与上一行号码左对齐）
+    const mkBlk=(tiers)=>{
+      const blk=document.createElement('div'); blk.className='grp-grp';
+      const gl=document.createElement('span'); gl.className='grp-gl'; gl.textContent=label; blk.appendChild(gl);
+      const box=document.createElement('div'); box.className='grp-tiers'; blk.appendChild(box);
+      tiers.forEach(t=>{
+        const tr=document.createElement('div'); tr.className='grp-tr';
+        const tg=document.createElement('span'); tg.className='grp-tier'; tg.textContent=t.label || (t.c+' 次'); tr.appendChild(tg);
+        const cs=document.createElement('div'); cs.className='grp-cs';
+        t.arr.forEach(o=> cs.appendChild(mkChip(o.n)));
+        tr.appendChild(cs); box.appendChild(tr);
+      });
+      return blk;
+    };
+    // 随机：只有一档「出现过」，把出现过的号全列
+    if(kind==='rnd'){
+      const pool=Object.keys(counts).map(k=>({n:+k,c:counts[k]})).filter(o=>o.c>0).sort((a,b)=>a.n-b.n);
+      const blk=mkBlk([{ label:'出现过', arr:pool }]);
+      let note='';
+      if(need){
+        note = pool.length>=need
+          ? ('出现过的 '+pool.length+' 个里随机取 '+need+' 个')
+          : ('出现过的 '+pool.length+' 个全取，其余 '+(need-pool.length)+' 个从全池随机');
+      }
+      return { blk:blk, need:need, note:note };
+    }
     let arr;
     if(kind==='rev'){
       // 反向要连一次没出现的号一起排（全池，0 次档排最前）
@@ -2649,19 +2688,9 @@ function buildGrpFreq(){
       if(cum + t.arr.length <= need){ cum += t.arr.length; fulls.push(t); }
       else if(!partial){ partial={ c:t.c, total:t.arr.length, take:need-cum }; cum=need; }
     });
-    // 渲染：组别 | 次数标签 | 号码区（换行后与上一行号码左对齐）
-    const blk=document.createElement('div'); blk.className='grp-grp';
-    const gl=document.createElement('span'); gl.className='grp-gl'; gl.textContent=label; blk.appendChild(gl);
-    const box=document.createElement('div'); box.className='grp-tiers'; blk.appendChild(box);
     // 6.12：反向只列到「刚好够一注」的那一档，其它类别全档列出
     const shown = (kind==='rev') ? tiers.slice(0, fulls.length + (partial?1:0)) : tiers;
-    shown.forEach(t=>{
-      const tr=document.createElement('div'); tr.className='grp-tr';
-      const tg=document.createElement('span'); tg.className='grp-tier'; tg.textContent=t.c+' 次'; tr.appendChild(tg);
-      const cs=document.createElement('div'); cs.className='grp-cs';
-      t.arr.forEach(o=> cs.appendChild(mkChip(o.n)));
-      tr.appendChild(cs); box.appendChild(tr);
-    });
+    const blk=mkBlk(shown);
     let note='';
     if(need){
       const f=fulls.map(t=>t.c+' 次的 '+t.arr.length+' 个');
@@ -2718,7 +2747,7 @@ function buildGrpArea(){
 // 核对时把这注也塞进待核对列表，页面自动展开「筛选」
 function grpIntoKj(list){
   if(state.view==='star' || !(state.type==='ssq'||state.type==='dlt')) return list;
-  // 6.12：三类里已生成的那几注都参与核对
+  // 6.12：四类里已生成的那几注都参与核对
   const its=grpBetItems(); if(!its.length) return list;
   grpOpen[state.type]=true; grpSave();
   its.forEach(it=>list.push(it));
@@ -2821,6 +2850,11 @@ function renderList(){
       div.appendChild(timeDiv);
     }
     div._itemData = JSON.parse(JSON.stringify(item)); 
+    // 6.12：最近五期回填来的记录，卡片左上角挂个小标签（插在最前面，在号码上方单独一行）
+    if(item.src==='recent5'){
+      const rt=document.createElement('div'); rt.className='rec-tag'; rt.textContent='近五期';
+      div.insertBefore(rt, div.firstChild);
+    }
     if(item.type==='dlt' && item.isAppend){
       const tg=document.createElement('div'); tg.className='app-tag'; tg.innerText='追加'; div.appendChild(tg);
     }
@@ -3763,6 +3797,95 @@ function djClose(){
   }, { passive:true });
   sc.addEventListener('touchcancel', ()=>{ sy = null; armed = false; }, { passive:true });
 })();
+
+/* ===== 6.12：预览区中间双击 → 回填最近 5 期开奖号到记录列表（隐藏手势） ===== */
+let r5Busy=false, r5Timer=null, r5LastTap=0, r5LastX=0, r5LastY=0;
+// 只在「单式 + 双色球/大乐透 + 一个号都没选」时可用（复式页不写记录，免得写完看不见）
+function r5Can(){
+  return (state.type==='ssq'||state.type==='dlt') && state.mode==='single' && calcBets()===0 && !r5Busy;
+}
+// 双击落点分流：复式页无号时只提示一句，已选号一律静默
+function r5Tap(x){
+  if(!r5InMiddle(x)) return;
+  if(!(state.type==='ssq'||state.type==='dlt')) return;
+  if(state.mode!=='single'){ if(calcBets()===0) toast('回填只在单式页可用'); return; }
+  if(!r5Can()) return;
+  r5Ask();
+}
+function r5Close(){
+  if(r5Timer){ clearTimeout(r5Timer); r5Timer=null; }
+  const b=document.getElementById('r5bar'); if(b) b.remove();
+}
+// 只有预览区横向中间 1/3 算数
+function r5InMiddle(x){
+  const r=ra.getBoundingClientRect(); if(!r.width) return false;
+  const rel=(x-r.left)/r.width;
+  return rel>=1/3 && rel<=2/3;
+}
+function r5Ask(){
+  if(!r5Can()) return;
+  r5Close();
+  const bar=document.createElement('div'); bar.className='r5bar'; bar.id='r5bar';
+  const tx=document.createElement('span'); tx.className='r5txt';
+  tx.textContent='从网上取最近 5 期开奖号，回填到记录？';
+  const ok=document.createElement('span'); ok.className='r5ok'; ok.textContent='回填';
+  const no=document.createElement('span'); no.className='r5no'; no.textContent='取消';
+  ok.onclick=()=>{ r5Close(); r5Do(); };
+  no.onclick=r5Close;
+  bar.appendChild(tx); bar.appendChild(ok); bar.appendChild(no);
+  ra.insertAdjacentElement('afterend', bar);
+  r5Timer=setTimeout(r5Close, 8000);
+}
+// 1) 联网取 5 期 2) 不行用本地 hist.txt 最近 5 期 3) 都不行就报错
+async function r5Do(){
+  if(r5Busy) return;
+  r5Busy=true;
+  const type=state.type;
+  let draws=null, local=false;
+  try{
+    const got=await djFetchType(type);
+    if(got && got.list && got.list.length) draws=got.list.slice(0,5);
+  }catch(e){}
+  if(!draws || !draws.length){
+    try{
+      const H=await hcLoad();
+      const h=H && H[type];
+      if(h && h.draws && h.draws.length){
+        draws=h.draws.slice().sort((a,b)=>Number(b.issue)-Number(a.issue)).slice(0,5);
+        local=true;
+      }
+    }catch(e){}
+  }
+  r5Busy=false;
+  if(!draws || !draws.length){ toast('取不到开奖数据，联网和本地都失败，稍后再试'); return; }
+  const g0=LOT[type].groups[0].id, g1=LOT[type].groups[1].id;
+  const has=new Set(state.list.filter(i=>i.type===type && i.issue).map(i=>String(i.issue)));
+  const fresh=draws.filter(d=>d && d.issue && !has.has(String(d.issue)));
+  const skipped=draws.length-fresh.length;
+  if(!fresh.length){ toast('最近 5 期都已经在记录里了'); return; }
+  fresh.sort((a,b)=>Number(a.issue)-Number(b.issue)).forEach(d=>{
+    const numbers={}; numbers[g0]=d.front.slice(); numbers[g1]=d.back.slice();
+    state.list.push({ id:newId(), type:type, mode:'single', numbers:numbers,
+      betCount:1, isAppend:false, isLucky:false, issue:String(d.issue), src:'recent5' });
+  });
+  save(); renderList(); updateBadge(); updateAppendBtn();
+  const iss=fresh.map(d=>String(d.issue));
+  // 有跳过时逐期列出（可能是断开的几期），没跳过就用区间
+  const list = skipped ? iss.join('、') : (iss.length>1 ? (iss[0]+'–'+iss[iss.length-1]) : iss[0]);
+  toast((local?'联网失败，已用本地历史回填 ':'已回填 ')+fresh.length+' 期（第 '+list+' 期）'
+        + (skipped?'，跳过 '+skipped+' 期已存在':''));
+}
+ra.addEventListener('dblclick', e=>r5Tap(e.clientX));
+ra.addEventListener('touchend', e=>{
+  const t=(e.changedTouches&&e.changedTouches[0])||null; if(!t) return;
+  const now=Date.now();
+  if(now-r5LastTap<500 && Math.abs(t.clientX-r5LastX)<30 && Math.abs(t.clientY-r5LastY)<30){
+    r5LastTap=0;
+    r5Tap(t.clientX);
+  }else{
+    r5LastTap=now; r5LastX=t.clientX; r5LastY=t.clientY;
+  }
+}, {passive:true});
 
 initState();
 render();
