@@ -3096,9 +3096,12 @@ function renderList(){
       div.appendChild(timeDiv);
     }
     div._itemData = JSON.parse(JSON.stringify(item)); 
-    // 6.12：最近 N 期回填来的记录，卡片左上角挂个小标签（插在最前面，在号码上方单独一行）
+    // 6.12：最近 N 期回填来的记录，卡片左上角挂个小标签（A2：绝对定位贴左上角，不占行）
+    // 6.12：文案带期号末三位，写成「近5期·147」（近5/10/15…全都带；无期号时只显示近N期）
     if(item.src==='recent5'){
-      const rt=document.createElement('div'); rt.className='rec-tag'; rt.textContent='近'+(item.r5n||5)+'期';
+      const rt=document.createElement('div'); rt.className='rec-tag';
+      const iss=String(item.issue==null?'':item.issue).replace(/\D/g,'');
+      rt.textContent='近'+(item.r5n||5)+'期'+(iss ? '·'+iss.slice(-3) : '');
       div.insertBefore(rt, div.firstChild);
     }
     // 6.12：从筛选卡长按追加进来的记录，挂青绿「筛选・最多」标签（与近五期同位置同形状）
