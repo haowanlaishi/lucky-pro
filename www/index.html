@@ -1655,9 +1655,14 @@ function hcbMarkManual(){
     localStorage.setItem(HCB_KEY, JSON.stringify(o));
   }catch(e){}
 }
+function hcbHasRecs(){
+  const src = state.view==='star' ? state.starList : state.list;
+  return src.some(i=> i.type===state.type && i.mode===state.mode);
+}
 function hcbNeed(){
   if(state.view==='star') return false;      // 收藏页不提示
   if(HCB_COLD[state.type]) return false;     // 本次启动该彩种已提示过
+  if(!hcbHasRecs()) return false;            // 6.12：当前彩种+当前模式一条记录都没有就不提示（也不消耗本次启动的标记）
   const last=hcbLastTs();
   return !last || (Date.now()-last > 24*3600*1000);
 }
@@ -4017,7 +4022,7 @@ function djClose(){
 })();
 
 /* ===== 6.12：预览区中间双击 → 回填最近 5 期开奖号到记录列表（隐藏手势） ===== */
-let r5Busy=false, r5Timer=null, r5LastTap=0, r5LastX=0, r5LastY=0;
+let r5Busy=false, r5Timer=null, r5LastTap=0, r5LastX=0, r5LastY=0, r5TouchAt=0, r5LockAt=0;
 // 6.12：档位 5→30（每次双击 +5，到 30 停住）；条子在的时候再双击就升档
 const R5_STEPS=[5,10,15,20,25,30];
 let r5N=5;
@@ -4027,10 +4032,13 @@ function r5Can(){
 }
 // 双击落点分流：复式页无号时只提示一句，已选号一律静默
 function r5Tap(x){
+  // 6.12 去重：真机上双击会先走 touchend 再由浏览器补发 dblclick，350ms 内只认一次
+  if(Date.now()-r5LockAt<350) return;
   if(!r5InMiddle(x)) return;
   if(!(state.type==='ssq'||state.type==='dlt')) return;
   if(state.mode!=='single'){ if(calcBets()===0) toast('回填只在单式页可用'); return; }
   if(!r5Can()) return;
+  r5LockAt=Date.now();
   // 条子已开着 → 升一档（30 停住），并把 8 秒重新起算
   if(document.getElementById('r5bar')){ r5SetN(Math.min(30, r5N+5)); return; }
   r5Ask(r5Start());
@@ -4152,9 +4160,14 @@ async function r5Do(need){
   else head='已回填 ';
   toast(head+fresh.length+' 期（第 '+list+' 期）'+(skipped?'，跳过 '+skipped+' 期已存在':''));
 }
-ra.addEventListener('dblclick', e=>r5Tap(e.clientX));
+ra.addEventListener('dblclick', e=>{
+  // 6.12：触摸设备上双击已由 touchend 处理，浏览器随后补发的 dblclick 直接忽略
+  if(Date.now()-r5TouchAt<800) return;
+  r5Tap(e.clientX);
+});
 ra.addEventListener('touchend', e=>{
   const t=(e.changedTouches&&e.changedTouches[0])||null; if(!t) return;
+  r5TouchAt=Date.now();
   const now=Date.now();
   if(now-r5LastTap<500 && Math.abs(t.clientX-r5LastX)<30 && Math.abs(t.clientY-r5LastY)<30){
     r5LastTap=0;
