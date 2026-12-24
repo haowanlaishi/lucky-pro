@@ -4186,11 +4186,18 @@ async function r5Do(need){
   const fresh=draws.filter(d=>d && d.issue && !has.has(String(d.issue)));
   const skipped=draws.length-fresh.length;
   if(!fresh.length){ toast('最近 '+need+' 期都已经在记录里了'); return; }
-  fresh.sort((a,b)=>Number(a.issue)-Number(b.issue)).forEach(d=>{
+  fresh.sort((a,b)=>Number(a.issue)-Number(b.issue));
+  // 6.12 方案A：插到「第一条期号比本批最大期号还大」的同彩种记录前面；找不到就追加末尾。
+  // 这样「先回填5期、再回填10期」时，更老的 138–142 会插在 143 之前，不会跑到 147 后面去。
+  const maxIss=Number(fresh[fresh.length-1].issue);
+  let at=state.list.findIndex(i=> i.type===type && i.issue && Number(i.issue) > maxIss);
+  if(at<0) at=state.list.length;
+  const addRecs=fresh.map(d=>{
     const numbers={}; numbers[g0]=d.front.slice(); numbers[g1]=d.back.slice();
-    state.list.push({ id:newId(), type:type, mode:'single', numbers:numbers,
-      betCount:1, isAppend:false, isLucky:false, issue:String(d.issue), src:'recent5', r5n:need });
+    return { id:newId(), type:type, mode:'single', numbers:numbers,
+      betCount:1, isAppend:false, isLucky:false, issue:String(d.issue), src:'recent5', r5n:need };
   });
+  state.list.splice(at, 0, ...addRecs);
   save(); r5Save(need); renderList(); updateBadge(); updateAppendBtn();   // 6.12：回填成功才写「上次档位」
   const iss=fresh.map(d=>String(d.issue));
   // 有跳过时逐期列出（可能是断开的几期），没跳过就用区间
