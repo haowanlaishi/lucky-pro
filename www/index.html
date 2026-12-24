@@ -115,6 +115,21 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .hh{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border);padding-bottom:8px;margin-bottom:10px;flex-shrink:0;position:relative;gap:8px}
 .ht{font-size:14px;font-weight:bold;color:var(--text-main);transition:transform .12s ease,opacity .12s ease;-webkit-user-select:none;user-select:none}
 .ht.htap{transform:scale(.95);opacity:.55}
+/* 6.12：查重手势轻提示——青绿胶囊，压在标题行上，6 秒淡出（pointer-events:none 保证不挡标题双击） */
+.hcb{position:absolute;left:0;top:-3px;z-index:30;pointer-events:none;display:none;opacity:0}
+.hcb.on{display:block;animation:hcbFade 6s linear forwards}
+.hcb span{display:inline-block;font-size:11.5px;line-height:1.2;font-weight:bold;letter-spacing:.2px;padding:6px 12px;border-radius:99px;white-space:nowrap;color:#1b6b62;background:rgba(231,246,244,.78);border:1px solid #8fd0c6;box-shadow:0 1px 5px rgba(42,157,143,.10);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);animation:hcbY 3.2s ease-in-out infinite}
+@media (prefers-color-scheme:dark){.hcb span{color:#9fe0d5;background:rgba(23,48,45,.78);border-color:#2f6159;box-shadow:0 1px 5px rgba(0,0,0,.45)}}
+@keyframes hcbFade{
+  0%{opacity:0;transform:translateX(0)}
+  4%{opacity:1;transform:translateX(0)}
+  22%{transform:translateX(11px)}
+  44%{transform:translateX(22px)}
+  66%{transform:translateX(11px)}
+  86%{opacity:1;transform:translateX(0)}
+  96%,100%{opacity:0;transform:translateX(0)}
+}
+@keyframes hcbY{0%,100%{transform:translateY(0)}50%{transform:translateY(4px)}}
 .ta{color:#d4a037;font-size:12px;font-weight:bold;background:#fffaf0;padding:2px 10px;border-radius:12px;border:1px solid #f6e0b5;white-space:nowrap;margin-left:auto}
 .ta span{font-size:13px;font-weight:900}
 .cp{display:none;align-items:center;background:transparent;border:none;padding:2px 4px;font-size:13px;font-weight:bold;color:var(--gold);cursor:pointer;transition:all .2s;flex-shrink:0;white-space:nowrap}
@@ -209,13 +224,31 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .grp-tr{display:flex;align-items:flex-start;gap:6px}
 .grp-tier{flex:0 0 40px;text-align:center;font-size:10px;color:var(--text-light);background:var(--bg-card);border:1px solid var(--border);border-radius:6px;padding:2px 0;margin-top:1px}
 .grp-cs{flex:1;min-width:0;display:flex;flex-wrap:wrap;gap:6px}
-/* 6.12：预览区中间双击 → 最近五期回填的确认条；记录卡上的「近五期」标签 */
-.r5bar{display:flex;align-items:center;gap:10px;margin:-8px 0 12px;padding:8px 12px;background:#fffaf0;border:1px solid #f0e0c0;border-radius:10px;font-size:12px}
+/* 6.12：预览区中间双击 → 最近 N 期回填的确认条（第一行文案+动作 / 第二行档位 / 底部 8 秒进度线） */
+.r5bar{position:relative;overflow:hidden;margin:-8px 0 12px;padding:8px 12px 9px;background:#fffaf0;border:1px solid #f0e0c0;border-radius:10px;font-size:12px}
+.r5row{display:flex;align-items:center;gap:10px}
 .r5txt{flex:1;line-height:1.45;color:#8a7a58}
-.r5ok{color:#a8761f;font-weight:bold;cursor:pointer;-webkit-user-select:none;user-select:none}
-.r5no{color:var(--text-light);cursor:pointer;-webkit-user-select:none;user-select:none}
-.rec-tag{align-self:flex-start;margin:-4px 0 -2px 2px;font-size:10px;line-height:15px;font-weight:bold;color:#a8761f;background:#fdf5e3;border:1px solid #e8cf9a;border-radius:8px;padding:0 6px;pointer-events:none;z-index:10}
-@media (prefers-color-scheme:dark){.rec-tag{color:#e8cf9a;background:#3a2f1c;border-color:#6b5626}}
+.r5sk{color:#c08a3a}
+.r5ok{color:#a8761f;font-weight:bold;cursor:pointer;-webkit-user-select:none;user-select:none;white-space:nowrap}
+.r5no{color:var(--text-light);cursor:pointer;-webkit-user-select:none;user-select:none;white-space:nowrap}
+.r5chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px;align-items:center}
+.r5c{font-size:11px;line-height:1;font-weight:bold;padding:5px 8px;border-radius:8px;border:1px solid #f0e0c0;background:#fffdf7;color:#8a7a58;cursor:pointer;-webkit-user-select:none;user-select:none}
+.r5c.on{background:#e6c079;border-color:#c19a4e;color:#573404;box-shadow:inset 0 0 0 1px rgba(255,255,255,.35)}
+/* 6.12：8 秒进度线先不显示（结构/动画/计时都留着，去掉 display:none 即可恢复） */
+.r5pg{display:none;position:absolute;left:0;bottom:0;height:2px;width:100%;background:#e8c684;transform-origin:left;animation:r5pgShrink 8s linear forwards}
+@keyframes r5pgShrink{from{transform:scaleX(1)}to{transform:scaleX(0)}}
+@media (prefers-color-scheme:dark){
+  .r5bar{background:#33280f;border-color:#5a4718}
+  .r5txt{color:#d3b57a}
+  .r5sk{color:#c9a25f}
+  .r5ok{color:#e8c684}
+  .r5c{background:#3a2f16;border-color:#5a4718;color:#cbb076}
+  .r5c.on{background:#8a6a22;border-color:#b08a2e;color:#ffe9bb;box-shadow:inset 0 0 0 1px rgba(255,255,255,.18)}
+  .r5pg{background:#8a6a22}
+}
+/* 6.12：来源标签（近五期 / 筛选・类别）统一青绿，绝对定位贴左上角，不占一行、不撑高卡片 */
+.rec-tag{position:absolute;left:6px;top:3px;z-index:10;display:inline-block;font-size:10px;line-height:15px;font-weight:bold;color:#1b6b62;background:#e7f6f4;border:1px solid #8fd0c6;border-radius:8px;padding:0 6px;pointer-events:none}
+@media (prefers-color-scheme:dark){.rec-tag{color:#9fe0d5;background:#17302d;border-color:#2f6159}}
 .chip{display:inline-flex;align-items:baseline;gap:2px;background:var(--bg-input);border-radius:7px;padding:3px 7px;font-size:12px;font-weight:bold;color:var(--text-main)}
 .chip i{font-style:normal;font-size:10px;font-weight:bold;color:var(--text-light)}
 .grp-note{font-size:11px;color:var(--text-light);margin-top:9px;line-height:1.5}
@@ -233,12 +266,31 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .mg{display:grid;grid-template-columns:repeat(7,1fr);gap:8px 2px;width:100%;align-items:center}
 .mg .ball.front{justify-self:start}
 .mg .ball.back{justify-self:end}
+/* 6.12：复式卡前后区分块 —— 各块挂一枚组别小字（沿用球色），块内固定 7 列 */
+.mgl{display:flex;flex-direction:column;gap:8px;width:100%}
+.mgrp{position:relative;width:100%;padding-top:18px}
+.mglb{position:absolute;left:2px;top:2px;font-size:10px;line-height:1;font-weight:700;letter-spacing:.5px;pointer-events:none;z-index:5}
+.mglb.c-red{color:#c1121f}
+.mglb.c-blue{color:#0a6fa8}
+.mglb.c-orange{color:#c2740c}
+.mgrow{display:grid;grid-template-columns:repeat(7,34px);gap:8px 6px;width:100%;justify-items:start}
+@media (prefers-color-scheme:dark){
+  .mglb.c-red{color:#ff8f96}
+  .mglb.c-blue{color:#6fb9e8}
+  .mglb.c-orange{color:#f5b45c}
+}
 .app-tag{position:absolute;left:6px;bottom:2px;padding:1px 6px;border-radius:8px;font-size:10px;font-weight:bold;color:#fff;background:linear-gradient(135deg,#f2c46d,#d4a037);pointer-events:none;z-index:10}
 .panel{background:var(--bg-card);width:100%;max-width:400px;border-radius:16px;padding:15px;box-shadow:0 4px 12px var(--shadow);display:flex;flex-direction:column;margin-bottom:20px}
 .panel.hidden{display:none}
 .rd{font-size:12px;color:var(--text-sub);margin-bottom:15px;text-align:center}
 .ra{min-height:64px;display:flex;align-items:center;justify-content:center;position:relative;padding:10px 12px;background:var(--bg-input);border-radius:10px;margin-bottom:15px;gap:8px;width:100%;overflow:hidden;border:none}
 .bw{display:flex;flex-direction:row;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;width:100%}
+/* 6.12 复式排布：号码块按最宽行定宽、整块居中；含前区的行左对齐块左，纯后区续行右对齐块右 */
+.bw.blk{flex-wrap:nowrap;justify-content:center}
+.bwblk{display:flex;flex-direction:column;gap:6px}
+.brow{display:flex;flex-direction:row;flex-wrap:nowrap;align-items:center;gap:6px;justify-content:flex-start}
+.brow.rt{justify-content:flex-end}
+.brow.mid{justify-content:center}
 .bw.multi-layout{flex-direction:row;align-items:flex-start;justify-content:flex-start}
 .bw.multi-layout .fw,.bw.multi-layout .bw2{display:flex;flex-direction:row;flex-wrap:wrap;gap:6px;width:100%}
 .bw.multi-layout .bw2{justify-content:flex-end;margin-top:6px}
@@ -321,6 +373,8 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .ctx-menu-item:active { background: rgba(0,0,0,0.03); }
 .ctx-menu-item.copy { color: var(--s); }
 .ctx-menu-item.fill { color: var(--p); }
+.ctx-menu-item.add { color:#1b6b62; }
+@media (prefers-color-scheme: dark){ .ctx-menu-item.add { color:#9fe0d5; } }
 .sc.pressing { transform: translateY(-2px) scale(1.04) !important; box-shadow: 0 16px 36px rgba(0,0,0,0.24) !important; filter: brightness(1.04) !important; z-index: 10; transition: transform 0.16s ease-out, box-shadow 0.16s ease-out, filter 0.16s ease-out !important; overflow: hidden; }
 @media (prefers-color-scheme: dark){
   /* 6.6：深色下阴影加深，否则浮不起来 */
@@ -497,7 +551,7 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
     <div class="tabs"><div class="tab active" data-type="ssq">双色球</div><div class="tab" data-type="dlt">大乐透</div><div class="tab" data-type="qxc">七星彩</div></div>
     <div class="ab"><div class="ms"><button class="mb active" data-mode="single">单式</button><button class="mb" data-mode="multi">复式</button></div><button class="ap" id="ap"><span class="c">✓</span><span>追加</span></button><div class="dv"></div><button class="hb" id="hb">记录 <span class="badge" id="badge">0</span></button></div>
   </div>
-  <div class="hp" id="hp"><div class="hh"><div class="ht" id="ht">选号记录</div><button class="ck" id="ck">核对</button><button class="cp" id="cp">复制</button><div class="ta" id="ta" style="display:none;">总计 <span id="tv">0</span> 元</div><button class="cb" id="cb">清空</button></div><div class="kjstat" id="kjstat"></div><div class="hl" id="hl"></div></div>
+  <div class="hp" id="hp"><div class="hh"><div class="ht" id="ht">选号记录</div><button class="ck" id="ck">核对</button><button class="cp" id="cp">复制</button><div class="ta" id="ta" style="display:none;">总计 <span id="tv">0</span> 元</div><button class="cb" id="cb">清空</button><div class="hcb" id="hcb"><span>双击查重</span></div></div><div class="kjstat" id="kjstat"></div><div class="hl" id="hl"></div></div>
   <div class="panel" id="mp"><div class="rd" id="rd"></div><div class="ra" id="ra"></div><div class="qp" id="qp" style="display:none"></div><div class="pr" id="pr"></div><div class="hot" id="hotw"></div><div class="pa" id="pa"></div></div>
 </div>
 <div class="btns collapsed" id="bottom-btns"><button class="btn br" id="rb"><span class="lbl lbl-full">🎲 机选填满</span><span class="lbl lbl-mini">🎲 机选</span></button><button class="btn bs" id="cf"><span class="lbl lbl-full">✅ 确认选号</span><span class="lbl lbl-mini">✅ 确认</span></button></div>
@@ -516,6 +570,7 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 <div class="ctx-menu" id="ctx-menu">
   <div class="ctx-menu-item copy" id="ctx-copy">复制</div>
   <div class="ctx-menu-item fill" id="ctx-fill">回填</div>
+  <div class="ctx-menu-item add" id="ctx-add" style="display:none">追加到记录</div>
   <div class="ctx-menu-item cancel" id="ctx-cancel">取消</div>
 </div>
 <!-- 👇 在这里插入画廊的 HTML 👇 -->
@@ -697,32 +752,57 @@ function renderNormalPreview(cfg){
   const wrap=document.createElement('div'); wrap.className='bw'; ra.appendChild(wrap);
   const isMulti=state.mode==='multi';
   const fg=cfg.groups[0], bg=cfg.groups[1];
-  const fc=state.sel[fg.id].length;
-  if(isMulti&&fc>=7){
-    wrap.classList.add('multi-layout');
-    const fw=document.createElement('div'); fw.className='fw';
-    [...state.sel[fg.id]].sort((a,b)=>a-b).forEach(n=>{
-      const lock = (state.locked[fg.id]||[]).includes(n);
-      fw.appendChild(createBall(n,fg.colorClass,lock));
-    });
-    wrap.appendChild(fw);
-    const bw2=document.createElement('div'); bw2.className='bw2';
-    [...state.sel[bg.id]].sort((a,b)=>a-b).forEach(n=>{
-      const lock = (state.locked[bg.id]||[]).includes(n);
-      bw2.appendChild(createBall(n,bg.colorClass,lock));
-    });
-    wrap.appendChild(bw2);
-  }else{
-    cfg.groups.forEach((g,i)=>{
-      [...state.sel[g.id]].sort((a,b)=>a-b).forEach(n=>{
-        const lock = (state.locked[g.id]||[]).includes(n);
-        wrap.appendChild(createBall(n,g.colorClass,lock));
-      });
-      if(i===0&&cfg.groups.length>1&&state.sel[cfg.groups[1].id].length>0){
-        const s=document.createElement('div'); s.className='vl'; s.style.height='20px'; s.style.background='#ccc'; wrap.appendChild(s);
-      }
-    });
+  const fs=[...state.sel[fg.id]].sort((a,b)=>a-b);
+  const bs=bg?[...state.sel[bg.id]].sort((a,b)=>a-b):[];
+  const mk=(n,g)=>createBall(n,g.colorClass,(state.locked[g.id]||[]).includes(n));
+  const addVl=box=>{ const s=document.createElement('div'); s.className='vl'; s.style.height='20px'; s.style.background='#ccc'; box.appendChild(s); };
+  if(!isMulti){
+    // 单式：保持原样——整行自动居中，后区有号就在前区后面紧跟一条竖线
+    fs.forEach(n=>wrap.appendChild(mk(n,fg)));
+    if(cfg.groups.length>1&&bs.length>0) addVl(wrap);
+    bs.forEach(n=>wrap.appendChild(mk(n,bg)));
+    return;
   }
+  /* 6.12 复式排布（与单式不同）：
+     ① 前区 + 竖线 + 后区接成一串，按可用宽度贪心分行：后区装得下就留在同一行，不再为了换行而换行；
+     ② 号码块宽度取各行里最宽的一行，整块居中；
+     ③ 含前区的行左端对齐块左，纯后区续行右端对齐块右（两行必有一侧齐平，另一侧最多差几个像素）；
+     ④ 竖线只在「后区第一个球和前区落在同一行」时才画，后区整块折到新行就不画（8+2 无竖线）。 */
+  const BW=34, GAP=6, VLB=9;
+  const W=Math.max(120, wrap.clientWidth||ra.clientWidth||315);
+  const pack=withVl=>{
+    const tk=[];
+    fs.forEach(n=>tk.push({k:'f',n,w:BW}));
+    bs.forEach((n,i)=>tk.push({k:'b',n,vl:(i===0&&withVl),w:(i===0&&withVl)?VLB+GAP+BW:BW}));
+    const rows=[]; let cur=[],used=0;
+    tk.forEach(o=>{
+      const need=(cur.length?GAP:0)+o.w;
+      if(used+need>W&&cur.length){ rows.push(cur); cur=[]; used=0; }
+      used+=(cur.length?GAP:0)+o.w; cur.push(o);
+    });
+    if(cur.length) rows.push(cur);
+    return rows;
+  };
+  let rows=pack(bs.length>0);
+  if(bs.length){
+    const br=rows.find(r=>r.some(o=>o.k==='b'));
+    if(!br||!br.some(o=>o.k==='f')) rows=pack(false);   // 后区整块折到新行 → 不画竖线
+  }
+  const rowW=r=>r.reduce((s,o,i)=>s+o.w+(i?GAP:0),0);
+  const blockW=Math.min(W, Math.max(...rows.map(rowW)));
+  const block=document.createElement('div'); block.className='bwblk'; block.style.width=blockW+'px';
+  rows.forEach(r=>{
+    const hasFront=r.some(o=>o.k==='f');
+    const row=document.createElement('div');
+    row.className='brow'+(hasFront?'':(fs.length?' rt':' mid'));
+    r.forEach(o=>{
+      if(o.k==='f') row.appendChild(mk(o.n,fg));
+      else { if(o.vl) addVl(row); row.appendChild(mk(o.n,bg)); }
+    });
+    block.appendChild(row);
+  });
+  wrap.classList.add('blk');
+  wrap.appendChild(block);
 }
 function renderQxcPreview(){
   qp.innerHTML='';
@@ -1508,7 +1588,8 @@ function doDupCheck(extraNote){
   const h=HIST&&HIST[state.type];
   const tail=h ? ('（历史 '+h.count+' 期，至第 '+h.last+' 期）'+(extraNote?' · '+extraNote:'')) : '';
   const gN=gis.length;
-  if(!scanned){ toast(skipped?'记录注数过多，已跳过':'当前没有可查重的记录'); return; }
+  if(!scanned){ if(skipped) toast('记录注数过多，已跳过'); return; }   // 6.12：空记录静默，只有“全被跳过”才说话
+  if(scanned) hcbMarkManual();   // 6.12：真的查了至少一条才重置“双击查重”气泡计时
   if(h1||h2){
     const parts=[];
     if(h1) parts.push(h1+' 条一等');
@@ -1516,7 +1597,8 @@ function doDupCheck(extraNote){
     const gtxt = grpHit ? (gN>1 ? '（其中筛选 '+gN+' 注里 '+grpHit+' 注命中）' : '（其中筛选 1 注命中）') : '';
     toast('⚠️ '+scanned+' 条记录中，'+parts.join('、')+'与历史开奖号重复'+tail+gtxt);
   }else{
-    toast('✅ '+scanned+' 条记录'+(gN?'（含筛选 '+gN+' 注）':'')+'，无历史一等/二等重号'+tail);
+    // 6.12：没命中就不提筛选注（只有真命中时才说「其中筛选 N 注里 M 注命中」）
+    toast('✅ '+scanned+' 条记录，无历史一等/二等重号'+tail);
   }
 }
 function hcOn(){ return hcOpen && Object.keys(dupMark).length>0; }
@@ -1526,8 +1608,17 @@ function hcClose(){
   renderList();
   toast('已关闭查重标记');
 }
+// 6.12：可查条数预判（口径与 doDupCheck 一致：当前彩种+当前模式的记录，加已生成的筛选注）
+function hcPreCount(){
+  const src=(state.view==='star') ? state.starList : state.list;
+  const list=src.filter(i=>i.type===state.type && i.mode===state.mode);
+  const gis=grpShow() ? grpBetItems() : [];
+  return list.length + gis.length;
+}
 async function hcRun(){
   if(hcBusy) return;
+  // 6.12：记录区没号就静默——不加载历史、不动 24 小时计时、也不弹任何提示
+  if(!hcPreCount()) return;
   hcBusy=true;
   try{
     await hcLoad();
@@ -1546,6 +1637,52 @@ async function hcRun(){
 function hcToggle(){
   if(hcOn()) { hcClose(); return; }
   hcRun();
+}
+
+/* ===== 6.12：查重手势轻提示 =====
+   出现条件：冷启动 App 后首次进该彩种记录页（每个彩种一次），或距上次手动查重超 24 小时；
+   收藏页不提示；压在标题行上，6 秒淡出；pointer-events:none，不挡标题双击。 */
+const HCB_KEY='solo_lucky_hc_hint_v1';
+const HCB_COLD={};          // 本次启动里已经提示过的彩种（内存级）
+let hcbTimer=0, hcbPend=false;
+function hcbLastTs(){
+  try{ const o=JSON.parse(localStorage.getItem(HCB_KEY)||'{}'); return (o&&o[state.type])||0; }catch(e){ return 0; }
+}
+function hcbMarkManual(){
+  try{
+    const o=JSON.parse(localStorage.getItem(HCB_KEY)||'{}')||{};
+    o[state.type]=Date.now();
+    localStorage.setItem(HCB_KEY, JSON.stringify(o));
+  }catch(e){}
+}
+function hcbNeed(){
+  if(state.view==='star') return false;      // 收藏页不提示
+  if(HCB_COLD[state.type]) return false;     // 本次启动该彩种已提示过
+  const last=hcbLastTs();
+  return !last || (Date.now()-last > 24*3600*1000);
+}
+function hcbShow(){
+  const el=$('hcb'); if(!el) return;
+  HCB_COLD[state.type]=true;
+  el.classList.remove('on');
+  void el.offsetWidth;                        // 强制重排，动画从头跑
+  el.classList.add('on');
+  clearTimeout(hcbTimer);
+  hcbTimer=setTimeout(()=>el.classList.remove('on'), 6500);   // 6s 动画跑完就彻底收起
+}
+function hcbTryShow(){
+  if(hcbPend) return;
+  const p=$('hp');
+  if(!p || !p.classList.contains('show')) return;   // 面板没开不提示
+  if(!hcbNeed()) return;
+  hcbPend=true;
+  setTimeout(()=>{                                  // 等面板进场动画走完再淡入
+    hcbPend=false;
+    const p2=$('hp');
+    if(!p2 || !p2.classList.contains('show')) return;
+    if(!hcbNeed()) return;
+    hcbShow();
+  }, 420);
 }
 
 /* ===== 6.9：遗漏冷热 + 30/50/100 期走势（选号辅助，纯本地读 hist.txt） ===== */
@@ -2092,13 +2229,14 @@ function kjMoneyText(v){
   return '¥' + Math.round(v);
 }
 
-function kjSumText(sum, type, total, gN){
+function kjSumText(sum, type, total, gWin){
   const lvs = Object.keys(sum).map(Number).filter(lv=>lv>0 && sum[lv]>0).sort((a,b)=>a-b);
   if(!lvs.length) return '';
   let s = '中 ' + lvs.map(lv => sum[lv] + ' 注' + kjLvName(lv, type)).join(' + ');
   if(total > 0){
     s += ' · 合计 ' + kjMoneyText(total);
-    if(gN>0) s += '（含筛选 '+gN+' 注）';
+    // 6.12：只有筛选注也中奖时才点明来源；一注没中就不提（"包含"容易被读成合计成分）
+    if(gWin>0) s += '（其中筛选 '+gWin+' 注）';
   }
   return s;
 }
@@ -2128,10 +2266,11 @@ function kjApply(idx, list, withToast, fromCheck){
     });
   }
   const ph = (idx === 0) ? drawPhase(state.type, draw, Date.now()) : null;
-  // 6.12：这次核对里参与核对的筛选注数（0～3）
+  // 6.12：这次核对里参与核对的筛选注数（0～4），以及其中中奖的注数
   const gN = GRP_SLOT.filter(k=> per['grp_'+state.type+':'+k] ).length;
+  const gWin = GRP_SLOT.filter(k=>{ const r=per['grp_'+state.type+':'+k]; return !!(r && r.top>0); }).length;
   kj = { draw: draw, per: per, sum: sum, money: total, noLevel: !hasLevel,
-         idx: idx, isLatest: idx === 0, gN: gN,
+         idx: idx, isLatest: idx === 0, gN: gN, gWin: gWin,
          view: state.view, mode: state.mode,
          ts: kjTs || (kj && kj.ts) || Date.now(),
          warn: (ph && ph.phase === 'pending') ? ph : null };
@@ -2150,7 +2289,7 @@ function kjApply(idx, list, withToast, fromCheck){
   if(!withToast) return;
   if(!hasNum){ toast('第 ' + draw.issue + ' 期开奖数据还没发布，请稍后再试'); return; }
   if(!hasLevel){ toast('第' + draw.issue + '期 · 奖级明细官方尚未发布，稍后再核对'); return; }
-  const t = kjSumText(sum, draw.type, total, gN);
+  const t = kjSumText(sum, draw.type, total, gWin);
   let msg;
   if(t) msg = '第' + draw.issue + '期 · ' + t;
   else msg = (idx === 0) ? ('第' + draw.issue + '期 · 未中奖') : ('已比对 第' + draw.issue + '期');
@@ -2319,7 +2458,7 @@ function buildKjCard(){
   if(kj.noLevel){
     resTxt = '奖级明细官方尚未发布，稍后再核对'; resCls = 'lose';
   }else{
-    const txt = kjSumText(kj.sum, d.type, kj.money, kj.gN||0);
+    const txt = kjSumText(kj.sum, d.type, kj.money, kj.gWin||0);
     if(txt){ resTxt = txt; resCls = 'win'; }
     else if(kj.isLatest){ resTxt = '本期未中奖'; resCls = 'lose'; }
   }
@@ -2369,6 +2508,8 @@ function grpSave(){
 // 只在「记录页 + 单式 + 双色球/大乐透」出现
 function grpOn(){ return state.view!=='star' && state.mode==='single' && (state.type==='ssq'||state.type==='dlt'); }
 function grpList(){ return state.list.filter(i=>i.type===state.type && i.mode==='single'); }
+// 6.12：取号的统计基础——排除「筛选」追加进记录的那些注，免得筛选注自己算进频次（会自我强化）
+function grpStatList(){ return grpList().filter(i=>i.src!=='grp'); }
 function grpSlots(t){
   let s = grpStore[t];
   if(!s || Array.isArray(s.red)){ s = grpStore[t] = grpMigrate(s); }
@@ -2457,7 +2598,7 @@ function grpPick(counts, cfg, gi, need, kind){
   return pool.slice(0, need).map(o=>o.n).sort((a,b)=>a-b);
 }
 function grpMake(){
-  const items=grpList(); if(!items.length) return null;
+  const items=grpStatList(); if(!items.length) return null;
   const cfg=LOT[state.type];
   const kind = grpKind[state.type] || 'max';
   const {cf,cb}=grpCounts(items);
@@ -2499,7 +2640,7 @@ function grpClear(){
   grpStore[state.type]=grpBlank(); grpOpen[state.type]=false; grpSeen[state.type]=false; grpSave();
 }
 function grpFreqText(g){
-  const {cf,cb}=grpCounts(grpList());
+  const {cf,cb}=grpCounts(grpStatList());   // 6.12：频次行也剔除筛选追加进来的记录
   const kind=g.kind||'max';
   // 6.12：红蓝各出一段，用 ｜ 隔开（「最少」也带上蓝球；反向不再提「全新号码」）
   const side=(nums, cc)=>{
@@ -2588,7 +2729,7 @@ function buildGrpBet(g){
   sar.onclick=()=>{ grpSlots(state.type)[grpKind[state.type]||'max']=null; grpSave(); renderList(); updateBadge(); toast('已删除这注'); };
   const hi=document.createElement('div'); hi.className='grp';
   hi.innerHTML='<div class="grp-hd"><span class="grp-tag">组一注</span>'
-    +'<span class="grp-hint">'+grpKindHint(g.kind||'max', grpList().length)+'</span>'
+    +'<span class="grp-hint">'+grpKindHint(g.kind||'max', grpStatList().length)+'</span>'
     +'<span class="grp-re">换一组</span></div>';
   hi.appendChild(grpKindTabs());
   const wrap=document.createElement('div'); wrap.className='grp-wrap';
@@ -2622,14 +2763,84 @@ function buildGrpBet(g){
   hi.appendChild(btn);
   const reBtn = hi.querySelector('.grp-re');
   // 6.12：只剩 1 注时「换一组」置灰（换出来还是同一注）
-  if(grpList().length < 2){ reBtn.classList.add('dis'); reBtn.onclick = ()=>toast('至少要有 2 注单式才能换一组'); }
+  if(grpStatList().length < 2){ reBtn.classList.add('dis'); reBtn.onclick = ()=>toast('至少要有 2 注单式才能换一组'); }
   else reBtn.onclick = ()=>grpGenerate();
   sc.appendChild(sal); sc.appendChild(sar); sc.appendChild(hi);
   grpSwipe(hi);
+  // 6.12：号码区可长按 → 菜单「追加到记录」
+  grpBindCtxLongPress(wrap, (g.kind||grpKind[state.type]||'max'), g);
   return sc;
 }
+/* ===== 6.12：筛选卡号码区长按 → 「追加到记录」 =====
+   追加出来的记录带 src:'grp' + gk(类别)，统计频次时跳过它，避免筛选注自己污染取号基础。 */
+let grpCtxJob=null;
+function grpRecKey(g){ return (g.red||[]).join(',')+'|'+(g.blue||[]).join(','); }
+function grpAppendRecord(kind, g){
+  if(!g || !g.red || !g.red.length) return;
+  const k = kind || grpKind[state.type] || 'max';
+  const same = state.list.some(i=> i.type===state.type && i.mode==='single' && i.src==='grp'
+    && i.gk===k && i.numbers && grpRecKey(i.numbers)===grpRecKey(g));
+  if(same){ toast('这一注已经在记录里了'); return; }
+  const rec={ id:newId(), type:state.type, mode:'single', betCount:1,
+              numbers:{ red:g.red.slice(), blue:g.blue.slice() },
+              isAppend:!!(state.type==='dlt' && g.append),
+              src:'grp', gk:k, ts:Date.now() };
+  state.list.push(rec);
+  save(); renderList(); updateBadge(); updateAppendBtn();
+  toast('已追加到记录 · 筛选「'+grpKindName(k)+'」');
+}
+function grpCtxOpen(anchor, kind, g){
+  const menu=document.getElementById('ctx-menu'), overlay=document.getElementById('ctx-overlay');
+  const add=document.getElementById('ctx-add'), cp=document.getElementById('ctx-copy'), fl=document.getElementById('ctx-fill');
+  if(!menu||!add) return;
+  cp.style.display='none'; fl.style.display='none'; add.style.display='';
+  const r=anchor.getBoundingClientRect();
+  const menuH=96, menuW=148, gap=8;
+  const sh=window.innerHeight, sw=window.innerWidth;
+  let top = (r.top > sh/2) ? (r.top - menuH - gap) : (r.bottom + gap);
+  if(top<8) top=8;
+  if(top+menuH>sh-8) top=sh-menuH-8;
+  let left = r.left + r.width/2 - menuW/2;
+  if(left+menuW>sw-8) left=sw-menuW-8;
+  if(left<8) left=8;
+  menu.style.top=top+'px'; menu.style.left=left+'px';
+  isMenuLocked=true;
+  const scEl = anchor.closest ? anchor.closest('.sc') : null;
+  if(scEl) scEl.classList.add('pressing');
+  grpCtxJob=()=>grpAppendRecord(kind, g);
+  overlay.classList.add('show'); menu.classList.add('show');
+  try{ playFeedback('LIGHT'); }catch(e){}
+}
+function grpBindCtxLongPress(anchor, kind, g){
+  let t=null, sx=0, sy=0, moved=false;
+  anchor.addEventListener('touchstart', e=>{
+    if(isMenuLocked) return;
+    const p=e.touches[0]; sx=p.clientX; sy=p.clientY; moved=false;
+    clearTimeout(t);
+    t=setTimeout(()=>{ if(moved) return; grpCtxOpen(anchor, kind, g); }, 480);
+  }, {passive:true});
+  anchor.addEventListener('touchmove', e=>{
+    const p=e.touches[0];
+    if(Math.abs(p.clientX-sx)>8 || Math.abs(p.clientY-sy)>8){ moved=true; clearTimeout(t); }
+  }, {passive:true});
+  anchor.addEventListener('touchend', ()=>{ clearTimeout(t); }, {passive:true});
+  anchor.addEventListener('touchcancel', ()=>{ clearTimeout(t); }, {passive:true});
+}
+(function bindGrpCtxAdd(){
+  const add=document.getElementById('ctx-add'); if(!add) return;
+  let last=0;
+  const fire=(ev)=>{
+    const now=Date.now(); if(now-last<400) return; last=now;
+    ev.stopPropagation(); ev.preventDefault();
+    const job=grpCtxJob;
+    hideCtxMenu();
+    if(job) setTimeout(job, 40);
+  };
+  add.addEventListener('touchstart', fire, {passive:false});
+  add.addEventListener('click', fire);
+})();
 function buildGrpFreq(){
-  const items=grpList(), cfg=LOT[state.type];
+  const items=grpStatList(), cfg=LOT[state.type];
   const {cf,cb}=grpCounts(items);
   const kind=grpKind[state.type]||'max';
   const card=document.createElement('div'); card.className='grp';
@@ -2771,6 +2982,9 @@ function renderList(){
     el.style.transform = '';
   });
   ht.innerText = LOT[state.type].name + (isStar ? '选号收藏' : '选号记录');
+  // 6.12：查重手势轻提示（收藏页收起、记录页按冷启动/24h 判定）
+  if(isStar){ const hb2=$('hcb'); if(hb2) hb2.classList.remove('on'); }
+  else hcbTryShow();
   const stEl = $('kjstat');
   if(stEl){
     const on = !!kjStat && kjStat.type === state.type;
@@ -2815,22 +3029,13 @@ function renderList(){
       const cfg=LOT[item.type],fg=cfg.groups[0],bg=cfg.groups[1];
       if(item.mode==='multi'){
         div.classList.add('ml');
-        const fn=[...item.numbers[fg.id]].sort((a,b)=>a-b); const bn=[...item.numbers[bg.id]].sort((a,b)=>a-b); const perRow=7;
+        const fn=[...item.numbers[fg.id]].sort((a,b)=>a-b); const bn=[...item.numbers[bg.id]].sort((a,b)=>a-b);
         const luckyCls = (item.isLucky && !kjOn) ? ' lucky' : '';   // 6.9.4：核对后金球让位给核对颜色
-        const mkF=n=>'<div class="'+colorOf(fg.colorClass,hitF(n))+' front'+luckyCls+'">'+pad2(n)+'</div>';
-        const mkB=n=>'<div class="'+colorOf(bg.colorClass,hitB(n))+' back'+luckyCls+'">'+pad2(n)+'</div>';
-        const mkE=()=>'<div></div>'; let items=[];
-        if(fn.length>perRow){
-          let fr=fn.slice(0,perRow),rf=fn.slice(perRow); items.push(...fr.map(mkF));
-          if(rf.length+bn.length<=perRow){
-            items.push(...rf.map(mkF)); let e=perRow-rf.length-bn.length; for(let i=0;i<e;i++)items.push(mkE()); items.push(...bn.map(mkB));
-          }else{
-            items.push(...rf.map(mkF)); let e2=perRow-rf.length; for(let i=0;i<e2;i++)items.push(mkE()); let e3=perRow-bn.length; for(let i=0;i<e3;i++)items.push(mkE()); items.push(...bn.map(mkB));
-          }
-        }else{
-          items.push(...fn.map(mkF)); let e1=perRow-fn.length; for(let i=0;i<e1;i++)items.push(mkE()); let e2=perRow-bn.length; for(let i=0;i<e2;i++)items.push(mkE()); items.push(...bn.map(mkB));
-        }
-        html='<div class="mg">'+items.join('')+'</div>';
+        // 6.12：前后区分两块渲染，每块固定 7 列（断行与旧版一致），块左上挂组别小字
+        const mkF=n=>'<div class="'+colorOf(fg.colorClass,hitF(n))+luckyCls+'">'+pad2(n)+'</div>';
+        const mkB=n=>'<div class="'+colorOf(bg.colorClass,hitB(n))+luckyCls+'">'+pad2(n)+'</div>';
+        const mkBlk=(lab,cls,arr,mk)=>'<div class="mgrp"><div class="mglb c-'+cls+'">'+lab+'</div><div class="mgrow">'+arr.map(mk).join('')+'</div></div>';
+        html='<div class="mgl">'+mkBlk(fg.name,fg.colorClass,fn,mkF)+mkBlk(bg.name,bg.colorClass,bn,mkB)+'</div>';
       }else{
         html='<div class="rw">';
         cfg.groups.forEach((g,i)=>{
@@ -2851,9 +3056,15 @@ function renderList(){
       div.appendChild(timeDiv);
     }
     div._itemData = JSON.parse(JSON.stringify(item)); 
-    // 6.12：最近五期回填来的记录，卡片左上角挂个小标签（插在最前面，在号码上方单独一行）
+    // 6.12：最近 N 期回填来的记录，卡片左上角挂个小标签（插在最前面，在号码上方单独一行）
     if(item.src==='recent5'){
-      const rt=document.createElement('div'); rt.className='rec-tag'; rt.textContent='近五期';
+      const rt=document.createElement('div'); rt.className='rec-tag'; rt.textContent='近'+(item.r5n||5)+'期';
+      div.insertBefore(rt, div.firstChild);
+    }
+    // 6.12：从筛选卡长按追加进来的记录，挂青绿「筛选・最多」标签（与近五期同位置同形状）
+    if(item.src==='grp'){
+      const rt=document.createElement('div'); rt.className='rec-tag grp';
+      rt.textContent='筛选・'+grpKindName(item.gk||'max');
       div.insertBefore(rt, div.firstChild);
     }
     if(item.type==='dlt' && item.isAppend){
@@ -2888,7 +3099,7 @@ function renderList(){
   // 6.12：列表最下方「筛选」，展开后是「组一注」
   // 出现规则：单式 ≥2 条才首次出现（置 seen，之后一直留）；删到 0 条则连同号码一起重置
   if(grpOn()){
-    const n = grpList().length;
+    const n = grpStatList().length;   // 6.12：只数真实记录，筛选追加进来的那条不算统计基础
     if(n===0){
       if(grpAnyBet(state.type) || grpSeen[state.type] || grpOpen[state.type]) grpClear();
     }else{
@@ -2912,6 +3123,12 @@ function hideCtxMenu(){
   isMenuLocked = false;
   document.getElementById('ctx-overlay').classList.remove('show');
   document.getElementById('ctx-menu').classList.remove('show');
+  // 6.12：菜单项是共用的，收起时把「追加到记录」收掉、把复制/回填放回来
+  const _a=document.getElementById('ctx-add'), _c=document.getElementById('ctx-copy'), _f=document.getElementById('ctx-fill');
+  if(_a) _a.style.display='none';
+  if(_c) _c.style.display='';
+  if(_f) _f.style.display='';
+  grpCtxJob = null;
   document.querySelectorAll('.sc.pressing').forEach(el => el.classList.remove('pressing'));
   document.querySelectorAll('.sc.holding').forEach(el => el.classList.remove('holding'));
   document.querySelectorAll('.hi').forEach(el => { el._isLongPressed = false; });
@@ -3801,6 +4018,9 @@ function djClose(){
 
 /* ===== 6.12：预览区中间双击 → 回填最近 5 期开奖号到记录列表（隐藏手势） ===== */
 let r5Busy=false, r5Timer=null, r5LastTap=0, r5LastX=0, r5LastY=0;
+// 6.12：档位 5→30（每次双击 +5，到 30 停住）；条子在的时候再双击就升档
+const R5_STEPS=[5,10,15,20,25,30];
+let r5N=5;
 // 只在「单式 + 双色球/大乐透 + 一个号都没选」时可用（复式页不写记录，免得写完看不见）
 function r5Can(){
   return (state.type==='ssq'||state.type==='dlt') && state.mode==='single' && calcBets()===0 && !r5Busy;
@@ -3811,7 +4031,9 @@ function r5Tap(x){
   if(!(state.type==='ssq'||state.type==='dlt')) return;
   if(state.mode!=='single'){ if(calcBets()===0) toast('回填只在单式页可用'); return; }
   if(!r5Can()) return;
-  r5Ask();
+  // 条子已开着 → 升一档（30 停住），并把 8 秒重新起算
+  if(document.getElementById('r5bar')){ r5SetN(Math.min(30, r5N+5)); return; }
+  r5Ask(r5Start());
 }
 function r5Close(){
   if(r5Timer){ clearTimeout(r5Timer); r5Timer=null; }
@@ -3823,58 +4045,112 @@ function r5InMiddle(x){
   const rel=(x-r.left)/r.width;
   return rel>=1/3 && rel<=2/3;
 }
-function r5Ask(){
-  if(!r5Can()) return;
-  r5Close();
-  const bar=document.createElement('div'); bar.className='r5bar'; bar.id='r5bar';
-  const tx=document.createElement('span'); tx.className='r5txt';
-  tx.textContent='从网上取最近 5 期开奖号，回填到记录？';
-  const ok=document.createElement('span'); ok.className='r5ok'; ok.textContent='回填';
-  const no=document.createElement('span'); no.className='r5no'; no.textContent='取消';
-  ok.onclick=()=>{ r5Close(); r5Do(); };
-  no.onclick=r5Close;
-  bar.appendChild(tx); bar.appendChild(ok); bar.appendChild(no);
-  ra.insertAdjacentElement('afterend', bar);
+// 6.12：起始档 = 本次运行记着的档（内存）→ 记录里最新一条「近N期」的 r5n → 5 期。
+// 档位不落盘：冷启动只按记录推算，记录里也没有就 5 期。拨档不回填不写记忆；按彩种各记一份。
+const R5_MEM={};            // {ssq:20, dlt:10}，只活在本次运行，App 重启即空
+function r5Saved(){ const v=+(R5_MEM[state.type]); return v>0?v:0; }
+function r5Save(n){ if(n>0) R5_MEM[state.type]=n; }
+function r5Start(){
+  let last=0;
+  try{
+    state.list.forEach(i=>{
+      if(i.type===state.type && i.mode==='single' && i.src==='recent5') last=(i.r5n||5);   // 列表按追加顺序，最后一个就是最新的
+    });
+  }catch(e){}
+  const v=last||r5Saved()||5;
+  return Math.min(30, Math.max(5, Math.round(v/5)*5));   // 夹到 5–30 且对齐 5 的倍数
+}
+// 换档：只重写文案/高亮，条子不收起，计时和进度线重来
+function r5SetN(n){
+  r5N=n;
+  r5Render();
+  r5Arm();
+}
+function r5Arm(){
+  if(r5Timer) clearTimeout(r5Timer);
+  const pg=document.getElementById('r5pg');
+  if(pg){ pg.style.animation='none'; void pg.offsetWidth; pg.style.animation=''; }
   r5Timer=setTimeout(r5Close, 8000);
 }
-// 1) 联网取 5 期 2) 不行用本地 hist.txt 最近 5 期 3) 都不行就报错
-async function r5Do(){
-  if(r5Busy) return;
-  r5Busy=true;
-  const type=state.type;
-  let draws=null, local=false;
+function r5Render(){
+  const tx=document.getElementById('r5txt'), box=document.getElementById('r5chips');
+  if(!tx||!box) return;
+  tx.innerHTML='从网上取最近 <b>'+r5N+'</b> 期开奖号，回填到记录？';
+  box.innerHTML=R5_STEPS.map(n=>'<span class="r5c'+(n===r5N?' on':'')+'" data-n="'+n+'">'+n+'期</span>').join('');
+}
+function r5Ask(n){
+  if(!r5Can()) return;
+  r5Close();
+  r5N=n||5;
+  const bar=document.createElement('div'); bar.className='r5bar'; bar.id='r5bar';
+  bar.innerHTML='<div class="r5row"><span class="r5txt" id="r5txt"></span>'
+    +'<span class="r5ok" id="r5ok">回填</span><span class="r5no" id="r5no">取消</span></div>'
+    +'<div class="r5chips" id="r5chips"></div><div class="r5pg" id="r5pg"></div>';
+  ra.insertAdjacentElement('afterend', bar);
+  bar.querySelector('#r5ok').onclick=()=>{ const v=r5N; r5Close(); r5Do(v); };
+  bar.querySelector('#r5no').onclick=r5Close;
+  bar.querySelector('#r5chips').addEventListener('click', e=>{
+    const t=e.target.closest('.r5c'); if(!t) return;
+    const v=+t.dataset.n; if(v && v!==r5N) r5SetN(v);
+  });
+  r5Render();
+  r5Arm();
+}
+// 1) 联网优先（接口一次只给 10 期）2) 不够的部分用本地 hist.txt 补齐 3) 都取不到就报错
+async function r5Draws(type,need){
+  let remote=null;
   try{
     const got=await djFetchType(type);
-    if(got && got.list && got.list.length) draws=got.list.slice(0,5);
+    if(got && got.list && got.list.length) remote=got.list;
   }catch(e){}
-  if(!draws || !draws.length){
+  let arr = remote ? remote.slice(0, Math.min(need, remote.length)) : [];
+  let localAdded=0;
+  if(arr.length < need){
     try{
       const H=await hcLoad();
       const h=H && H[type];
       if(h && h.draws && h.draws.length){
-        draws=h.draws.slice().sort((a,b)=>Number(b.issue)-Number(a.issue)).slice(0,5);
-        local=true;
+        const seen=new Set(arr.map(d=>String(d.issue)));
+        const more=h.draws.slice().sort((a,b)=>Number(b.issue)-Number(a.issue)).filter(d=>d && d.issue && !seen.has(String(d.issue)));
+        const lack=need-arr.length;
+        const add=more.slice(0,lack);
+        localAdded=add.length;
+        arr=arr.concat(add);
       }
     }catch(e){}
   }
+  return {draws:arr, remote:!!remote, localAdded:localAdded};
+}
+async function r5Do(need){
+  if(r5Busy) return;
+  need=need||5;
+  r5Busy=true;
+  const type=state.type;
+  let got=null;
+  try{ got=await r5Draws(type,need); }catch(e){ got=null; }
   r5Busy=false;
+  const draws=got && got.draws;
   if(!draws || !draws.length){ toast('取不到开奖数据，联网和本地都失败，稍后再试'); return; }
   const g0=LOT[type].groups[0].id, g1=LOT[type].groups[1].id;
   const has=new Set(state.list.filter(i=>i.type===type && i.issue).map(i=>String(i.issue)));
   const fresh=draws.filter(d=>d && d.issue && !has.has(String(d.issue)));
   const skipped=draws.length-fresh.length;
-  if(!fresh.length){ toast('最近 5 期都已经在记录里了'); return; }
+  if(!fresh.length){ toast('最近 '+need+' 期都已经在记录里了'); return; }
   fresh.sort((a,b)=>Number(a.issue)-Number(b.issue)).forEach(d=>{
     const numbers={}; numbers[g0]=d.front.slice(); numbers[g1]=d.back.slice();
     state.list.push({ id:newId(), type:type, mode:'single', numbers:numbers,
-      betCount:1, isAppend:false, isLucky:false, issue:String(d.issue), src:'recent5' });
+      betCount:1, isAppend:false, isLucky:false, issue:String(d.issue), src:'recent5', r5n:need });
   });
-  save(); renderList(); updateBadge(); updateAppendBtn();
+  save(); r5Save(need); renderList(); updateBadge(); updateAppendBtn();   // 6.12：回填成功才写「上次档位」
   const iss=fresh.map(d=>String(d.issue));
   // 有跳过时逐期列出（可能是断开的几期），没跳过就用区间
   const list = skipped ? iss.join('、') : (iss.length>1 ? (iss[0]+'–'+iss[iss.length-1]) : iss[0]);
-  toast((local?'联网失败，已用本地历史回填 ':'已回填 ')+fresh.length+' 期（第 '+list+' 期）'
-        + (skipped?'，跳过 '+skipped+' 期已存在':''));
+  // 数据来源提示：联网够用 / 联网只有 10 期、其余由本地补 / 完全没联网
+  let head;
+  if(!got.remote) head='联网失败，已用本地历史回填 ';
+  else if(got.localAdded>0) head='已回填 '+(draws.length-got.localAdded)+' 期（联网）+ '+got.localAdded+' 期（本地），共 ';
+  else head='已回填 ';
+  toast(head+fresh.length+' 期（第 '+list+' 期）'+(skipped?'，跳过 '+skipped+' 期已存在':''));
 }
 ra.addEventListener('dblclick', e=>r5Tap(e.clientX));
 ra.addEventListener('touchend', e=>{
