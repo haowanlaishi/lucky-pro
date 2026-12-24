@@ -224,6 +224,9 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .grp-tr{display:flex;align-items:flex-start;gap:6px}
 .grp-tier{flex:0 0 40px;text-align:center;font-size:10px;color:var(--text-light);background:var(--bg-card);border:1px solid var(--border);border-radius:6px;padding:2px 0;margin-top:1px}
 .grp-cs{flex:1;min-width:0;display:flex;flex-wrap:wrap;gap:6px}
+/* 6.12：组一注号码区改固定列数网格（列数按号码区宽算一次，红蓝共用同一个 N） */
+.grp-cs.csg{display:grid;grid-template-columns:repeat(var(--gcn,8),minmax(0,1fr));gap:6px;justify-content:start;align-content:start}
+.grp-cs.csg .chip{justify-content:center}
 /* 6.12：预览区中间双击 → 最近 N 期回填的确认条（第一行文案+动作 / 第二行档位 / 底部 8 秒进度线） */
 .r5bar{position:relative;overflow:hidden;margin:-8px 0 12px;padding:8px 12px 9px;background:#fffaf0;border:1px solid #f0e0c0;border-radius:10px;font-size:12px}
 .r5row{display:flex;align-items:center;gap:10px}
@@ -2948,6 +2951,38 @@ function buildGrpFreq(){
   card.appendChild(btn);
   return card;
 }
+// 6.12：把「组一注」的号码区改成固定列数网格 —— 列数 N 按号码区实宽算一次，
+// 同一张卡里所有档位（含红蓝两组）共用同一个 N，每行严格 N 个、列对列对齐。
+// 最后一行不满就贴左留空，不做居中/拉均匀。chip 宽用探针量，避免被挤压失真。
+let _gcsResizeBound=false;
+function grpGridFix(scope){
+  if(!_gcsResizeBound){
+    _gcsResizeBound=true;
+    let rt=0;
+    window.addEventListener('resize', ()=>{ clearTimeout(rt); rt=setTimeout(()=>grpGridFix(), 120); }, {passive:true});
+  }
+  const root=scope||document;
+  const cards=[...root.querySelectorAll('.grp')].filter(c=>c.querySelector('.grp-cs'));
+  if(!cards.length) return;
+  // 探针：脱离布局量一个 chip 的真实宽度
+  let chipW=0;
+  const probe=document.createElement('span');
+  probe.className='chip'; probe.textContent='00';
+  probe.style.cssText='position:absolute;left:-9999px;top:0;visibility:hidden;pointer-events:none';
+  document.body.appendChild(probe);
+  chipW=probe.getBoundingClientRect().width||0;
+  probe.remove();
+  if(!chipW) return;
+  cards.forEach(card=>{
+    const css=[...card.querySelectorAll('.grp-cs')];
+    // 先退回 flex 量号码区实宽（隐藏时宽为 0，等下一帧再算）
+    css.forEach(cs=>{ cs.classList.remove('csg'); cs.style.removeProperty('--gcn'); });
+    const W=Math.max.apply(null, css.map(cs=>cs.clientWidth).concat([0]));
+    if(!W) return;
+    const n=Math.max(1, Math.floor((W+6)/(chipW+6)));
+    css.forEach(cs=>{ cs.style.setProperty('--gcn', n); cs.classList.add('csg'); });
+  });
+}
 function buildGrpArea(){
   const box=document.createElement('div');
   box.className='flt'+(grpOpen[state.type]?'':' closed');
@@ -3109,7 +3144,11 @@ function renderList(){
       if(grpAnyBet(state.type) || grpSeen[state.type] || grpOpen[state.type]) grpClear();
     }else{
       if(n>=2 && !grpSeen[state.type]){ grpSeen[state.type]=true; grpSave(); }
-      if(grpShow()) hl.appendChild(buildGrpArea());
+      if(grpShow()){ const ga=buildGrpArea(); hl.appendChild(ga);
+        grpGridFix(ga);
+        // 面板刚展开那一帧宽度可能还没定，补算一次
+        if(ga.querySelector('.grp-cs:not(.csg)')) requestAnimationFrame(()=>grpGridFix(ga));
+      }
     }
   }
   hl.scrollTop = prevScrollTop;
