@@ -3032,7 +3032,14 @@ function renderList(){
     stEl.classList.toggle('show', on);
   }
   // 6.12：单式删到 0 条 → 这注连同「出现过」标记一起重置（和点清空等价）
-  if(grpOn() && grpList().length===0 && (grpAnyBet(state.type) || grpSeen[state.type] || grpOpen[state.type])) grpClear();
+  // 6.12.1：这一步必须放在算「总计」之前 —— 否则同一次渲染里总计还带着筛选卡那 2 元，
+  // 而卡紧接着被清掉，屏幕上就出现「角标 1 / 总计 4」这种自相矛盾的数字
+  if(grpOn()){
+    const gN=grpStatList().length;
+    if(gN===0){
+      if(grpAnyBet(state.type) || grpSeen[state.type] || grpOpen[state.type]) grpClear();
+    }else if(gN>=2 && !grpSeen[state.type]){ grpSeen[state.type]=true; grpSave(); }
+  }
   updateBadge(); updateAppendBtn(); cp.classList.toggle('show',d.length>0);
   const ckBtn = $('ck');
   if(ckBtn) ckBtn.classList.toggle('show', hasNativeHttp() && d.length>0);
@@ -4125,7 +4132,7 @@ function r5Arm(){
 function r5Render(){
   const tx=document.getElementById('r5txt'), box=document.getElementById('r5chips');
   if(!tx||!box) return;
-  tx.innerHTML='从网上取最近 <b>'+r5N+'</b> 期开奖号，回填到记录？';
+  tx.innerHTML='从本地取最近 <b>'+r5N+'</b> 期开奖号，回填到记录？';
   box.innerHTML=R5_STEPS.map(n=>'<span class="r5c'+(n===r5N?' on':'')+'" data-n="'+n+'">'+n+'期</span>').join('');
 }
 function r5Ask(n){
@@ -4146,30 +4153,22 @@ function r5Ask(n){
   r5Render();
   r5Arm();
 }
-// 1) 联网优先（接口一次只给 10 期）2) 不够的部分用本地 hist.txt 补齐 3) 都取不到就报错
+// 6.12：回填只取本地（hist.txt + lucky_hc_x 增量），不联网；最新 N 期，期号倒序
 async function r5Draws(type,need){
-  let remote=null;
-  try{
-    const got=await djFetchType(type);
-    if(got && got.list && got.list.length) remote=got.list;
-  }catch(e){}
-  let arr = remote ? remote.slice(0, Math.min(need, remote.length)) : [];
-  let localAdded=0;
-  if(arr.length < need){
+  let h=null;
+  try{ const H=await hcLoad(); h=H && H[type]; }catch(e){}
+  let all=(h && h.draws && h.draws.length)
+    ? h.draws.filter(d=>d && d.issue).slice().sort((a,b)=>Number(b.issue)-Number(a.issue))
+    : [];
+  if(!all.length){
+    // hist.txt 读不到时退到增量缓存，别让本地有数据也白瞎
     try{
-      const H=await hcLoad();
-      const h=H && H[type];
-      if(h && h.draws && h.draws.length){
-        const seen=new Set(arr.map(d=>String(d.issue)));
-        const more=h.draws.slice().sort((a,b)=>Number(b.issue)-Number(a.issue)).filter(d=>d && d.issue && !seen.has(String(d.issue)));
-        const lack=need-arr.length;
-        const add=more.slice(0,lack);
-        localAdded=add.length;
-        arr=arr.concat(add);
-      }
+      const x=JSON.parse(localStorage.getItem(HC_X_KEY)||'{}');
+      all=((x && x[type]) || []).map(l=>hcParseLine(type,l))
+        .filter(d=>d && d.issue).sort((a,b)=>Number(b.issue)-Number(a.issue));
     }catch(e){}
   }
-  return {draws:arr, remote:!!remote, localAdded:localAdded};
+  return { draws:all.slice(0, need), from:'local', available:all.length };
 }
 async function r5Do(need){
   if(r5Busy) return;
@@ -4180,7 +4179,7 @@ async function r5Do(need){
   try{ got=await r5Draws(type,need); }catch(e){ got=null; }
   r5Busy=false;
   const draws=got && got.draws;
-  if(!draws || !draws.length){ toast('取不到开奖数据，联网和本地都失败，稍后再试'); return; }
+  if(!draws || !draws.length){ toast('本地历史里没有可用的期号，请联网查重后再试'); return; }
   const g0=LOT[type].groups[0].id, g1=LOT[type].groups[1].id;
   const has=new Set(state.list.filter(i=>i.type===type && i.issue).map(i=>String(i.issue)));
   const fresh=draws.filter(d=>d && d.issue && !has.has(String(d.issue)));
@@ -4202,12 +4201,11 @@ async function r5Do(need){
   const iss=fresh.map(d=>String(d.issue));
   // 有跳过时逐期列出（可能是断开的几期），没跳过就用区间
   const list = skipped ? iss.join('、') : (iss.length>1 ? (iss[0]+'–'+iss[iss.length-1]) : iss[0]);
-  // 数据来源提示：联网够用 / 联网只有 10 期、其余由本地补 / 完全没联网
-  let head;
-  if(!got.remote) head='联网失败，已用本地历史回填 ';
-  else if(got.localAdded>0) head='已回填 '+(draws.length-got.localAdded)+' 期（联网）+ '+got.localAdded+' 期（本地），共 ';
-  else head='已回填 ';
-  toast(head+fresh.length+' 期（第 '+list+' 期）'+(skipped?'，跳过 '+skipped+' 期已存在':''));
+  // 数据来源提示：本地够 N 期 / 本地不足 N 期（已全部回填）
+  const avail=(got && got.available) || draws.length;
+  const tail='（第 '+list+' 期）'+(skipped?'，跳过 '+skipped+' 期已存在':'');
+  if(avail < need) toast('本地只有 '+avail+' 期，已全部回填 '+fresh.length+' 期'+tail);
+  else toast('已用本地历史回填 '+fresh.length+' 期'+tail);
 }
 ra.addEventListener('dblclick', e=>{
   // 6.12：触摸设备上双击已由 touchend 处理，浏览器随后补发的 dblclick 直接忽略
