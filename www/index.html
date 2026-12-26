@@ -103,7 +103,7 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .ap .c{width:16px;height:16px;border-radius:50%;border:2px solid #bbb;display:flex;align-items:center;justify-content:center;font-size:11px;line-height:1;color:transparent;flex-shrink:0;transition:all .2s}
 .ap.ck{color:var(--gold)}
 .ap.ck .c{border-color:var(--gold);color:var(--gold)}
-.hp{display:none;background:var(--glass-bg);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);width:100%;max-width:400px;border-radius:16px;padding:12px;box-shadow:0 8px 32px var(--shadow);margin-bottom:15px;border:1px solid rgba(255,255,255,0.6);flex-direction:column;gap:12px;transition:height .3s;max-height:calc(100dvh - 180px);}
+.hp{display:none;position:relative;background:var(--glass-bg);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);width:100%;max-width:400px;border-radius:16px;padding:12px;box-shadow:0 8px 32px var(--shadow);margin-bottom:15px;border:1px solid rgba(255,255,255,0.6);flex-direction:column;gap:12px;transition:height .3s;max-height:calc(100dvh - 180px);}
 .hp.show{display:flex;animation:sd .3s}
 /* 6.12：记录面板打开时整页锁死，面板吃满剩余高度，只让内部列表滚 */
 .app-scroll.lock{overflow:hidden;overscroll-behavior:none;padding-bottom:calc(12px + env(safe-area-inset-bottom))}
@@ -255,6 +255,27 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .chip{display:inline-flex;align-items:baseline;gap:2px;background:var(--bg-input);border-radius:7px;padding:3px 7px;font-size:12px;font-weight:bold;color:var(--text-main)}
 .chip i{font-style:normal;font-size:10px;font-weight:bold;color:var(--text-light)}
 .grp-note{font-size:11px;color:var(--text-light);margin-top:9px;line-height:1.5}
+/* 6.13：七星彩筛选（丙：每位一列，与号码球横向对齐） */
+.qxccols{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;margin-top:10px}
+.qxcc{display:flex;flex-direction:column;align-items:center;gap:2px;min-width:0;font-size:10px;
+  border-right:1px dashed var(--border);padding-bottom:3px}
+.qxcc:last-child{border-right:0}
+.qxcph{font-size:9.5px;color:var(--text-light);opacity:.8}
+.qxcc b{font-weight:normal;font-size:10px;line-height:1.35;white-space:nowrap;color:#a79e91}
+.qxcc b.on{font-weight:bold;color:var(--text-main)}
+.qxcc b.dim{color:#b8afa2}
+.qxcc b.more{color:#cdc5b8}
+/* 6.13：记录面板底部样式试验（A 现状 / B 半延伸 / C 全延伸） */
+body.saB .app-scroll.lock,body.saC .app-scroll.lock{padding-bottom:0}
+body.saB .hp.show,body.saC .hp.show{border-radius:16px 16px 0 0;background:var(--bg-card)}
+body.saB .hp.show{padding-bottom:calc(12px + env(safe-area-inset-bottom))}
+body.saC .hp.show{padding-bottom:0}
+.sapick{position:fixed;right:8px;bottom:calc(10px + env(safe-area-inset-bottom));display:none;
+  gap:4px;z-index:1300}
+#hp.show .sapick{display:flex}
+.sapick b{font-size:10px;line-height:14px;padding:0 6px;border-radius:7px;
+  background:rgba(0,0,0,.05);color:#9c948a;font-weight:normal}
+.sapick b.on{background:#16150f;color:#fff}
 /* 6.12：只剩 1 注时置灰（变灰不可点） */
 .grp-btn.dis span{background:var(--bg-input);border-color:var(--border);color:var(--text-light);cursor:default}
 .grp-btn.dis span:active{transform:none}
@@ -554,7 +575,7 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
     <div class="tabs"><div class="tab active" data-type="ssq">双色球</div><div class="tab" data-type="dlt">大乐透</div><div class="tab" data-type="qxc">七星彩</div></div>
     <div class="ab"><div class="ms"><button class="mb active" data-mode="single">单式</button><button class="mb" data-mode="multi">复式</button></div><button class="ap" id="ap"><span class="c">✓</span><span>追加</span></button><div class="dv"></div><button class="hb" id="hb">记录 <span class="badge" id="badge">0</span></button></div>
   </div>
-  <div class="hp" id="hp"><div class="hh"><div class="ht" id="ht">选号记录</div><button class="ck" id="ck">核对</button><button class="cp" id="cp">复制</button><div class="ta" id="ta" style="display:none;">总计 <span id="tv">0</span> 元</div><button class="cb" id="cb">清空</button><div class="hcb" id="hcb"><span>双击查重</span></div></div><div class="kjstat" id="kjstat"></div><div class="hl" id="hl"></div></div>
+  <div class="hp" id="hp"><div class="hh"><div class="ht" id="ht">选号记录</div><button class="ck" id="ck">核对</button><button class="cp" id="cp">复制</button><div class="ta" id="ta" style="display:none;">总计 <span id="tv">0</span> 元</div><button class="cb" id="cb">清空</button><div class="hcb" id="hcb"><span>双击查重</span></div></div><div class="kjstat" id="kjstat"></div><div class="hl" id="hl"></div><div class="sapick" id="sapick"><b data-s="A">A</b><b data-s="B">B</b><b data-s="C">C</b></div></div>
   <div class="panel" id="mp"><div class="rd" id="rd"></div><div class="ra" id="ra"></div><div class="qp" id="qp" style="display:none"></div><div class="pr" id="pr"></div><div class="hot" id="hotw"></div><div class="pa" id="pa"></div></div>
 </div>
 <div class="btns collapsed" id="bottom-btns"><button class="btn br" id="rb"><span class="lbl lbl-full">🎲 机选填满</span><span class="lbl lbl-mini">🎲 机选</span></button><button class="btn bs" id="cf"><span class="lbl lbl-full">✅ 确认选号</span><span class="lbl lbl-mini">✅ 确认</span></button></div>
@@ -2514,7 +2535,7 @@ function grpSave(){
   try{ localStorage.setItem(GRP_KEY, JSON.stringify({data:grpStore, open:grpOpen, seen:grpSeen, kind:grpKind})); }catch(e){}
 }
 // 只在「记录页 + 单式 + 双色球/大乐透」出现
-function grpOn(){ return state.view!=='star' && state.mode==='single' && (state.type==='ssq'||state.type==='dlt'); }
+function grpOn(){ return state.view!=='star' && state.mode==='single' && (state.type==='ssq'||state.type==='dlt'||state.type==='qxc'); }
 function grpList(){ return state.list.filter(i=>i.type===state.type && i.mode==='single'); }
 // 6.12：取号的统计基础——排除「筛选」追加进记录的那些注，免得筛选注自己算进频次（会自我强化）
 function grpStatList(){ return grpList().filter(i=>i.src!=='grp'); }
@@ -2546,8 +2567,12 @@ function grpInTotal(){ return grpShow() && !!grpOpen[state.type] && !!grpBet() &
 function grpItem(k){
   const kind = k || grpKind[state.type] || 'max';
   const g = grpSlotBet(state.type, kind); if(!g) return null;
+  /* 6.13：七星彩记录的号码键是 orange/blue，其它彩种是 red/blue */
+  const nm = state.type==='qxc'
+    ? { orange:g.red.slice(), blue:g.blue.slice() }
+    : { red:g.red.slice(), blue:g.blue.slice() };
   return { id:'grp_'+state.type+':'+kind, type:state.type, mode:'single', betCount:1,
-           isAppend:!!g.append, numbers:{ red:g.red.slice(), blue:g.blue.slice() } };
+           isAppend:!!g.append, numbers:nm };
 }
 // 四类里已生成的全部注（0～4 条），查重和核对都用它
 function grpBetItems(){
@@ -2605,10 +2630,77 @@ function grpPick(counts, cfg, gi, need, kind){
   }
   return pool.slice(0, need).map(o=>o.n).sort((a,b)=>a-b);
 }
+/* ===== 6.13：七星彩按位取号（前 6 位 0-9，末位 0-14，每位取 1 个） =====
+   「最多」并列时按「最近出现得更近」优先：记录在 state.list 里位置越靠后算越新，
+   回填是按期号插到对应位置的，所以列表顺序天然就是时间递增。 */
+function grpQxcStat(items){
+  const pos=[]; for(let i=0;i<7;i++) pos.push({});
+  items.forEach((it, ix)=>{
+    const arr=(it.numbers.orange||[]).concat(it.numbers.blue||[]);
+    arr.forEach((n,p)=>{
+      if(p>6) return;
+      const o = pos[p][n] || (pos[p][n]={c:0,last:-1});
+      o.c++; if(ix > o.last) o.last = ix;
+    });
+  });
+  return pos;
+}
+function grpQxcPool(pos, p){
+  const max = (p===6) ? 14 : 9, all=[];
+  for(let n=0;n<=max;n++){ const o=pos[p][n]; all.push({ n:n, c:o?o.c:0, last:o?o.last:-1 }); }
+  return all;
+}
+function grpPickQxc(pos, p, kind){
+  const all = grpQxcPool(pos, p);
+  if(kind==='rev'){
+    let pool = grpShuffle(all.filter(o=>o.c===0));
+    if(!pool.length) pool = grpShuffle(all.filter(o=>o.c===1));
+    if(!pool.length) pool = all.slice().sort((a,b)=>a.c-b.c);
+    return pool[0].n;
+  }
+  if(kind==='rnd'){
+    let pool = grpShuffle(all.filter(o=>o.c>0));
+    if(!pool.length) pool = grpShuffle(all);
+    return pool[0].n;
+  }
+  if(kind==='min'){
+    let pool = all.filter(o=>o.c>0).sort((a,b)=> (a.c-b.c) || (Math.random()-0.5));
+    if(!pool.length) pool = grpShuffle(all);
+    return pool[0].n;
+  }
+  all.sort((a,b)=> (b.c-a.c) || (b.last-a.last) || (Math.random()-0.5));   // 次数 → 最近 → 随机
+  return all[0].n;
+}
+/* 统计视图（丙：每位一列）用的排序，返回该位候选，第一位就是会被取走的那个 */
+function grpQxcSorted(pos, p, kind){
+  const all = grpQxcPool(pos, p);
+  let arr;
+  if(kind==='rev'){
+    arr = all.slice().sort((a,b)=> (a.c-b.c) || (a.n-b.n));
+  }else if(kind==='min'){
+    const hit = all.filter(o=>o.c>0).sort((a,b)=> (a.c-b.c) || (a.n-b.n));
+    const zero = all.filter(o=>o.c===0);
+    arr = hit.concat(zero);
+  }else if(kind==='rnd'){
+    arr = all.slice().sort((a,b)=> (b.c-a.c) || (a.n-b.n));
+  }else{
+    arr = all.slice().sort((a,b)=> (b.c-a.c) || (b.last-a.last) || (a.n-b.n));
+  }
+  return arr;
+}
+function grpMakeQxc(kind){
+  const items=grpStatList(); if(!items.length) return null;
+  const pos=grpQxcStat(items);
+  const orange=[], blue=[];
+  for(let p=0;p<6;p++) orange.push(grpPickQxc(pos, p, kind));
+  blue.push(grpPickQxc(pos, 6, kind));
+  return { red:orange, blue:blue, append:false, kind:kind, ts:Date.now() };
+}
 function grpMake(){
   const items=grpStatList(); if(!items.length) return null;
   const cfg=LOT[state.type];
   const kind = grpKind[state.type] || 'max';
+  if(state.type==='qxc') return grpMakeQxc(kind);
   const {cf,cb}=grpCounts(items);
   const red  = grpPick(cf, cfg, 0, cfg.groups[0].count, kind);
   const blue = grpPick(cb, cfg, 1, cfg.groups[1].count, kind);
@@ -2644,7 +2736,7 @@ function grpSetKind(k, manual){
   renderList(); updateBadge();
 }
 function grpClear(){
-  if(!(state.type==='ssq'||state.type==='dlt')) return;
+  if(!(state.type==='ssq'||state.type==='dlt'||state.type==='qxc')) return;
   grpStore[state.type]=grpBlank(); grpOpen[state.type]=false; grpSeen[state.type]=false; grpSave();
 }
 function grpFreqText(g){
@@ -2666,6 +2758,12 @@ function grpFreqText(g){
     return s || '—';
   };
   return side(g.red, cf) + ' ｜ ' + side(g.blue, cb);
+}
+// 6.13：七星彩筛选卡的频次行 —— 7 位用 ｜ 分隔，只写被取出的数字在该位的次数
+function grpFreqQxc(g){
+  const pos = grpQxcStat(grpStatList());
+  const one = (arr, start) => arr.map((n,i)=> n+'×'+(((pos[start+i]||{})[n]||{}).c||0)).join(' ｜ ');
+  return one(g.red,0) + ' ｜ ' + one(g.blue,6);
 }
 // 6.12：四类切换的分段控件
 function grpKindTabs(){
@@ -2694,6 +2792,8 @@ function fillBackToSelect(numbers, isLucky, appendVal){
 function grpFill(){
   const g=grpBet(); if(!g) return;
   state.mode='single';
+  /* 6.13：七星彩的号码键是 orange/blue，位序就是数组顺序 */
+  if(state.type==='qxc'){ fillBackToSelect({ orange:g.red.slice(), blue:g.blue.slice() }, false, false); return; }
   fillBackToSelect({ red:g.red.slice(), blue:g.blue.slice() }, false, !!g.append);
 }
 // 这注的滑动：左滑加入收藏、右滑删除，不带长按菜单
@@ -2742,11 +2842,18 @@ function buildGrpBet(g){
   hi.appendChild(grpKindTabs());
   const wrap=document.createElement('div'); wrap.className='grp-wrap';
   const row=document.createElement('div'); row.className='rw';
-  const mk=(n,base,hit)=>{ const b=document.createElement('div');
-    b.className='ball '+(kjOn?(hit?base:'plain'):'raw'); b.textContent=pad2(n); return b; };
-  g.red.forEach(n=>row.appendChild(mk(n, fg.colorClass, kjOn && kj.draw.front.indexOf(n)>=0)));
-  const vl=document.createElement('div'); vl.className='vl'; row.appendChild(vl);
-  g.blue.forEach(n=>row.appendChild(mk(n, bg.colorClass, kjOn && kj.draw.back.indexOf(n)>=0)));
+  const mk=(n,base,hit,txt)=>{ const b=document.createElement('div');
+    b.className='ball '+(kjOn?(hit?base:'plain'):'raw'); b.textContent=txt; return b; };
+  if(state.type==='qxc'){
+    /* 6.13：七星彩按位对齐取号 —— 与记录卡同一套显示（前区不补零、后区补零），命中按位判 */
+    g.red.forEach((n,ix)=>row.appendChild(mk(n, fg.colorClass, kjOn && (kj.draw.front||[])[ix]===n, String(n))));
+    const vl=document.createElement('div'); vl.className='vl'; row.appendChild(vl);
+    g.blue.forEach((n,ix)=>row.appendChild(mk(n, bg.colorClass, kjOn && (kj.draw.back||[])[ix]===n, pad2(n))));
+  }else{
+    g.red.forEach(n=>row.appendChild(mk(n, fg.colorClass, kjOn && kj.draw.front.indexOf(n)>=0, pad2(n))));
+    const vl=document.createElement('div'); vl.className='vl'; row.appendChild(vl);
+    g.blue.forEach(n=>row.appendChild(mk(n, bg.colorClass, kjOn && kj.draw.back.indexOf(n)>=0, pad2(n))));
+  }
   wrap.appendChild(row);
   if(state.type==='dlt' && g.append){
     const tg=document.createElement('div'); tg.className='app-tag'; tg.innerText='追加'; wrap.appendChild(tg);
@@ -2764,7 +2871,9 @@ function buildGrpBet(g){
     hb.textContent=(dm.lv===1?'一等重号 ':'二等重号 ')+'第'+dm.issue+'期';
     hi.appendChild(hb);
   }
-  const ft=document.createElement('div'); ft.className='grp-freq'; ft.textContent=grpFreqText(g); hi.appendChild(ft);
+  const ft=document.createElement('div'); ft.className='grp-freq';
+  ft.textContent = (state.type==='qxc') ? grpFreqQxc(g) : grpFreqText(g);
+  hi.appendChild(ft);
   const btn=document.createElement('div'); btn.className='grp-btn';
   btn.innerHTML='<span>回填到选号区</span>';
   btn.querySelector('span').onclick=grpFill;
@@ -2782,15 +2891,22 @@ function buildGrpBet(g){
 /* ===== 6.12：筛选卡号码区长按 → 「追加到记录」 =====
    追加出来的记录带 src:'grp' + gk(类别)，统计频次时跳过它，避免筛选注自己污染取号基础。 */
 let grpCtxJob=null;
-function grpRecKey(g){ return (g.red||[]).join(',')+'|'+(g.blue||[]).join(','); }
+function grpRecKey(g){
+  /* 6.13：兼容七星彩的 orange/blue 键 */
+  const f = g.red || g.orange || [];
+  return f.join(',')+'|'+(g.blue||[]).join(',');
+}
 function grpAppendRecord(kind, g){
   if(!g || !g.red || !g.red.length) return;
   const k = kind || grpKind[state.type] || 'max';
   const same = state.list.some(i=> i.type===state.type && i.mode==='single' && i.src==='grp'
     && i.gk===k && i.numbers && grpRecKey(i.numbers)===grpRecKey(g));
   if(same){ toast('这一注已经在记录里了'); return; }
+  const nums = (state.type==='qxc')
+    ? { orange:g.red.slice(), blue:g.blue.slice() }
+    : { red:g.red.slice(), blue:g.blue.slice() };
   const rec={ id:newId(), type:state.type, mode:'single', betCount:1,
-              numbers:{ red:g.red.slice(), blue:g.blue.slice() },
+              numbers:nums,
               isAppend:!!(state.type==='dlt' && g.append),
               src:'grp', gk:k, ts:Date.now() };
   state.list.push(rec);
@@ -2848,6 +2964,7 @@ function grpBindCtxLongPress(anchor, kind, g){
   add.addEventListener('click', fire);
 })();
 function buildGrpFreq(){
+  if(state.type==='qxc') return buildGrpFreqQxc();
   const items=grpStatList(), cfg=LOT[state.type];
   const {cf,cb}=grpCounts(items);
   const kind=grpKind[state.type]||'max';
@@ -2982,6 +3099,51 @@ function grpGridFix(scope){
     const n=Math.max(1, Math.floor((W+6)/(chipW+6)));
     css.forEach(cs=>{ cs.style.setProperty('--gcn', n); cs.classList.add('csg'); });
   });
+}
+// 6.13：七星彩统计视图（丙）—— 每位一列，与号码球横向对齐，每列第一个就是会被取走的号
+function buildGrpFreqQxc(){
+  const items=grpStatList(), pos=grpQxcStat(items), kind=grpKind[state.type]||'max';
+  const card=document.createElement('div'); card.className='grp';
+  card.innerHTML='<div class="grp-hd"><span class="grp-tag">筛选</span>'
+    +'<span class="grp-hint">'+grpKindHint(kind, items.length)+'</span></div>';
+  card.appendChild(grpKindTabs());
+  const grid=document.createElement('div'); grid.className='qxccols';
+  for(let p=0;p<7;p++){
+    const col=document.createElement('div'); col.className='qxcc';
+    const ph=document.createElement('span'); ph.className='qxcph'; ph.textContent=(p+1)+'位'; col.appendChild(ph);
+    const list=grpQxcSorted(pos, p, kind);
+    list.slice(0,5).forEach((o,i)=>{
+      const b=document.createElement('b'); b.className = i===0 ? 'on' : 'dim';
+      b.textContent = o.n+'×'+o.c; col.appendChild(b);
+    });
+    if(list.length>5){ const m=document.createElement('b'); m.className='more'; m.textContent='…'; col.appendChild(m); }
+    grid.appendChild(col);
+  }
+  card.appendChild(grid);
+  const note=document.createElement('div'); note.className='grp-note';
+  note.textContent = kind==='max'
+    ? '每位取 1 个；次数相同的按最近一期优先，再相同随机'
+    : kind==='min' ? '每位取 1 个出现次数最少的号（0 次的不算）'
+    : kind==='rev' ? '每位取 1 个一次都没出现过的号，不够才用 1 次的补'
+    : '每位在出现过的号里随机取 1 个';
+  card.appendChild(note);
+  const oks=grpOtherKinds(state.type);
+  if(oks.length){
+    const hk=document.createElement('div'); hk.className='grp-note';
+    const parts=oks.map(k=>'一注「'+grpKindName(k)+'」');
+    hk.textContent='已有'+(parts.length>1 ? parts.slice(0,-1).join('、')+'和'+parts[parts.length-1] : parts[0])
+      +'，切回去可查看';
+    card.appendChild(hk);
+  }
+  const btn=document.createElement('div'); btn.className='grp-btn';
+  btn.innerHTML='<span>生成这一注</span>';
+  const tooFew = items.length < 2;
+  if(tooFew) btn.classList.add('dis');
+  btn.querySelector('span').onclick = tooFew
+    ? ()=>toast('至少要有 2 注单式才能组一注')
+    : ()=>grpGenerate();
+  card.appendChild(btn);
+  return card;
 }
 function buildGrpArea(){
   const box=document.createElement('div');
@@ -3455,6 +3617,8 @@ document.querySelectorAll('.tab').forEach(tab=>{
     if (tab.dataset.type === state.type) {
       return;
     }
+    // 6.13：档位条是 #mp 里的兄弟节点，切彩种不会自己消失；不清的话切完还能拿旧条回填到新彩种
+    r5Close();
     if (state.type === 'ssq' || state.type === 'dlt') { modeCache[state.type] = state.mode; }
     document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active')); tab.classList.add('active');
         state.type = tab.dataset.type;
@@ -3479,6 +3643,8 @@ document.querySelectorAll('.mb').forEach(btn=>{
   btn.onclick=()=>{
     if (state.type === 'qxc') { toast('七星彩暂无复式投注'); return; }
     const newMode = btn.dataset.mode; if (state.mode === newMode) return;
+    // 6.13：同切彩种——单式/复式互换后档位条的口径也不成立，先收起
+    r5Close();
     const cfg = LOT[state.type]; const oldMode = state.mode;
     modeSelCache[state.type][oldMode].sel = JSON.parse(JSON.stringify(state.sel));
     modeSelCache[state.type][oldMode].locked = JSON.parse(JSON.stringify(state.locked));
@@ -4076,20 +4242,47 @@ let r5Busy=false, r5Timer=null, r5LastTap=0, r5LastX=0, r5LastY=0, r5TouchAt=0, 
 const R5_STEPS=[5,10,15,20,25,30];
 let r5N=5;
 // 只在「单式 + 双色球/大乐透 + 一个号都没选」时可用（复式页不写记录，免得写完看不见）
+function r5Empty(){
+  /* 6.13：七星彩没有「注数」概念里的半成品——7 位全空才算没选号（差 1 位也算选过，避免双击改号） */
+  if(state.type==='qxc'){
+    return state.sel['orange'].every(v=>v===null) && state.sel['blue'][0]===null;
+  }
+  return calcBets()===0;
+}
 function r5Can(){
-  return (state.type==='ssq'||state.type==='dlt') && state.mode==='single' && calcBets()===0 && !r5Busy;
+  const okType = state.type==='ssq'||state.type==='dlt'||state.type==='qxc';
+  return okType && state.mode==='single' && r5Empty() && !r5Busy;
+}
+/* 6.13：七星彩预览区是 #qp（ra 在七星彩下 display:none），手势和条子都得挂它 */
+function r5Box(){ return state.type==='qxc' ? qp : ra; }
+/* 七星彩：只认前区第 3、4、5 颗球（序号 2/3/4）。用 elementFromPoint 取，
+   因为第一次点完球会 render() 重建预览区，touchend 的 e.target 可能已经脱离文档 */
+function r5QxcBallIdx(x,y){
+  let el=null;
+  try{ el=document.elementFromPoint(x,y); }catch(e){ return -1; }
+  const b=el && el.closest ? el.closest('.pb') : null;
+  if(!b || !qp.contains(b)) return -1;
+  const all=[].slice.call(qp.querySelectorAll('.pb'));
+  return all.indexOf(b);
 }
 // 双击落点分流：复式页无号时只提示一句，已选号一律静默
-function r5Tap(x){
+// 6.13：七星彩不看横向 1/3，改看落点是不是第 3/4/5 颗球（hitIdx 由 r5QxcBallIdx 给出）
+function r5Tap(x, hitIdx){
   // 6.12 去重：真机上双击会先走 touchend 再由浏览器补发 dblclick，350ms 内只认一次
   if(Date.now()-r5LockAt<350) return;
-  if(!r5InMiddle(x)) return;
-  if(!(state.type==='ssq'||state.type==='dlt')) return;
+  if(state.type==='qxc'){
+    if(hitIdx!==2 && hitIdx!==3 && hitIdx!==4) return;
+  }else{
+    if(!r5InMiddle(x)) return;
+  }
+  if(!(state.type==='ssq'||state.type==='dlt'||state.type==='qxc')) return;
   if(state.mode!=='single'){ if(calcBets()===0) toast('回填只在单式页可用'); return; }
   if(!r5Can()) return;
   r5LockAt=Date.now();
   // 条子已开着 → 升一档（30 停住），并把 8 秒重新起算
   if(document.getElementById('r5bar')){ r5SetN(Math.min(30, r5N+5)); return; }
+  // 七星彩：被点到的球只会把 qxcActive 挪过去，弹条子前复位，免得看起来像「选中了第 N 位」
+  if(state.type==='qxc'){ state.qxcActive={group:'orange',pos:0}; render(); }
   r5Ask(r5Start());
 }
 function r5Close(){
@@ -4143,7 +4336,7 @@ function r5Ask(n){
   bar.innerHTML='<div class="r5row"><span class="r5txt" id="r5txt"></span>'
     +'<span class="r5ok" id="r5ok">回填</span><span class="r5no" id="r5no">取消</span></div>'
     +'<div class="r5chips" id="r5chips"></div><div class="r5pg" id="r5pg"></div>';
-  ra.insertAdjacentElement('afterend', bar);
+  r5Box().insertAdjacentElement('afterend', bar);
   bar.querySelector('#r5ok').onclick=()=>{ const v=r5N; r5Close(); r5Do(v); };
   bar.querySelector('#r5no').onclick=r5Close;
   bar.querySelector('#r5chips').addEventListener('click', e=>{
@@ -4223,6 +4416,42 @@ ra.addEventListener('touchend', e=>{
     r5LastTap=now; r5LastX=t.clientX; r5LastY=t.clientY;
   }
 }, {passive:true});
+/* 6.13：七星彩预览区 #qp 同一套手势 —— 落点必须是第 3/4/5 颗球 */
+qp.addEventListener('dblclick', e=>{
+  if(Date.now()-r5TouchAt<800) return;
+  r5Tap(e.clientX, r5QxcBallIdx(e.clientX, e.clientY));
+});
+qp.addEventListener('touchend', e=>{
+  const t=(e.changedTouches&&e.changedTouches[0])||null; if(!t) return;
+  r5TouchAt=Date.now();
+  const now=Date.now();
+  if(now-r5LastTap<500 && Math.abs(t.clientX-r5LastX)<30 && Math.abs(t.clientY-r5LastY)<30){
+    r5LastTap=0;
+    r5Tap(t.clientX, r5QxcBallIdx(t.clientX, t.clientY));
+  }else{
+    r5LastTap=now; r5LastX=t.clientX; r5LastY=t.clientY;
+  }
+}, {passive:true});
+
+/* 6.13：记录面板底部样式 A/B/C 试验开关（定版后连 .sapick 一起删掉） */
+(function bindSaPick(){
+  const box=document.getElementById('sapick'); if(!box) return;
+  let cur='B'; try{ cur = localStorage.getItem('saPick') || 'B'; }catch(e){}
+  const apply=v=>{
+    document.body.classList.remove('saA','saB','saC');
+    if(v!=='A') document.body.classList.add('sa'+v);
+    [].forEach.call(box.querySelectorAll('b'), b=>{
+      b.classList.toggle('on', b.getAttribute('data-s')===v);
+    });
+  };
+  apply(cur);
+  box.addEventListener('click', function(e){
+    const b=e.target.closest('b'); if(!b) return;
+    const v=b.getAttribute('data-s');
+    try{ localStorage.setItem('saPick', v); }catch(e2){}
+    apply(v);
+  });
+})();
 
 initState();
 render();
