@@ -265,7 +265,13 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .qxcc b.on{font-weight:bold;color:var(--text-main)}
 .qxcc b.dim{color:#b8afa2}
 .qxcc b.more{color:#cdc5b8}
-/* 6.13：记录面板底部样式试验（A 现状 / B 半延伸 / C 全延伸） */
+/* 6.13：记录面板底部样式试验（A1~A4 现状四档 / B 半延伸 / C 全延伸，定版后连 .sapick 一起删掉）
+   A 档只动 .app-scroll.lock 的底部留白，面板本体（圆角 16 + 玻璃底）不变：
+   A1 = 12 + safe（原状，46px） A2 = 4 + safe（38px） A3 = 4 + safe/2（21px） A4 = 4（4px） */
+body.saA1 .app-scroll.lock{padding-bottom:calc(12px + env(safe-area-inset-bottom))}
+body.saA2 .app-scroll.lock{padding-bottom:calc(4px + env(safe-area-inset-bottom))}
+body.saA3 .app-scroll.lock{padding-bottom:calc(4px + env(safe-area-inset-bottom) * 0.5)}
+body.saA4 .app-scroll.lock{padding-bottom:calc(4px + env(safe-area-inset-bottom) * 0)}
 body.saB .app-scroll.lock,body.saC .app-scroll.lock{padding-bottom:0}
 body.saB .hp.show,body.saC .hp.show{border-radius:16px 16px 0 0;background:var(--bg-card)}
 body.saB .hp.show{padding-bottom:calc(12px + env(safe-area-inset-bottom))}
@@ -276,6 +282,8 @@ body.saC .hp.show{padding-bottom:0}
 .sapick b{font-size:10px;line-height:14px;padding:0 6px;border-radius:7px;
   background:rgba(0,0,0,.05);color:#9c948a;font-weight:normal}
 .sapick b.on{background:#16150f;color:#fff}
+.sapick i{font-size:10px;line-height:14px;padding:0 5px;border-radius:7px;font-style:normal;
+  background:#16150f;color:#fff;opacity:.85}
 /* 6.12：只剩 1 注时置灰（变灰不可点） */
 .grp-btn.dis span{background:var(--bg-input);border-color:var(--border);color:var(--text-light);cursor:default}
 .grp-btn.dis span:active{transform:none}
@@ -575,7 +583,7 @@ body.saC .hp.show{padding-bottom:0}
     <div class="tabs"><div class="tab active" data-type="ssq">双色球</div><div class="tab" data-type="dlt">大乐透</div><div class="tab" data-type="qxc">七星彩</div></div>
     <div class="ab"><div class="ms"><button class="mb active" data-mode="single">单式</button><button class="mb" data-mode="multi">复式</button></div><button class="ap" id="ap"><span class="c">✓</span><span>追加</span></button><div class="dv"></div><button class="hb" id="hb">记录 <span class="badge" id="badge">0</span></button></div>
   </div>
-  <div class="hp" id="hp"><div class="hh"><div class="ht" id="ht">选号记录</div><button class="ck" id="ck">核对</button><button class="cp" id="cp">复制</button><div class="ta" id="ta" style="display:none;">总计 <span id="tv">0</span> 元</div><button class="cb" id="cb">清空</button><div class="hcb" id="hcb"><span>双击查重</span></div></div><div class="kjstat" id="kjstat"></div><div class="hl" id="hl"></div><div class="sapick" id="sapick"><b data-s="A">A</b><b data-s="B">B</b><b data-s="C">C</b></div></div>
+  <div class="hp" id="hp"><div class="hh"><div class="ht" id="ht">选号记录</div><button class="ck" id="ck">核对</button><button class="cp" id="cp">复制</button><div class="ta" id="ta" style="display:none;">总计 <span id="tv">0</span> 元</div><button class="cb" id="cb">清空</button><div class="hcb" id="hcb"><span>双击查重</span></div></div><div class="kjstat" id="kjstat"></div><div class="hl" id="hl"></div><div class="sapick" id="sapick"><b data-s="A1">A1</b><b data-s="A2">A2</b><b data-s="A3">A3</b><b data-s="A4">A4</b><b data-s="B">B</b><b data-s="C">C</b><i id="sav">—</i></div></div>
   <div class="panel" id="mp"><div class="rd" id="rd"></div><div class="ra" id="ra"></div><div class="qp" id="qp" style="display:none"></div><div class="pr" id="pr"></div><div class="hot" id="hotw"></div><div class="pa" id="pa"></div></div>
 </div>
 <div class="btns collapsed" id="bottom-btns"><button class="btn br" id="rb"><span class="lbl lbl-full">🎲 机选填满</span><span class="lbl lbl-mini">🎲 机选</span></button><button class="btn bs" id="cf"><span class="lbl lbl-full">✅ 确认选号</span><span class="lbl lbl-mini">✅ 确认</span></button></div>
@@ -4433,17 +4441,30 @@ qp.addEventListener('touchend', e=>{
   }
 }, {passive:true});
 
-/* 6.13：记录面板底部样式 A/B/C 试验开关（定版后连 .sapick 一起删掉） */
+/* 6.13：记录面板底部样式 A1~A4 / B / C 试验开关（定版后连 .sapick 一起删掉）
+   A1~A4 是同一套 A 造型下的四档延伸量，B/C 是贴屏底的两版；chip 后面那格显示实测数值「面板外 / 面板内」 */
 (function bindSaPick(){
   const box=document.getElementById('sapick'); if(!box) return;
-  let cur='B'; try{ cur = localStorage.getItem('saPick') || 'B'; }catch(e){}
+  const ALL=['saA1','saA2','saA3','saA4','saB','saC'];
+  const sav=document.getElementById('sav');
   const apply=v=>{
-    document.body.classList.remove('saA','saB','saC');
-    if(v!=='A') document.body.classList.add('sa'+v);
+    ALL.forEach(c=>document.body.classList.remove(c));
+    document.body.classList.add('sa'+v);
     [].forEach.call(box.querySelectorAll('b'), b=>{
       b.classList.toggle('on', b.getAttribute('data-s')===v);
     });
+    showVal();
   };
+  // 面板打开时把真实数值打出来（真机上 env() 才不是 0，桌面恒为 0，靠这个分档）
+  const showVal=()=>{
+    if(!sav) return;
+    const sc=document.querySelector('.app-scroll');
+    if(!hp.classList.contains('show') || !sc){ sav.textContent='—'; return; }
+    const a=getComputedStyle(sc).paddingBottom, b=getComputedStyle(hp).paddingBottom;
+    sav.textContent=a+' / '+b;
+  };
+  let cur='B'; try{ cur = localStorage.getItem('saPick') || 'B'; }catch(e){}
+  if(ALL.indexOf('sa'+cur)<0) cur='B';   // 老值 A/B/C 里的 A 已拆成 A1~A4
   apply(cur);
   box.addEventListener('click', function(e){
     const b=e.target.closest('b'); if(!b) return;
@@ -4451,6 +4472,7 @@ qp.addEventListener('touchend', e=>{
     try{ localStorage.setItem('saPick', v); }catch(e2){}
     apply(v);
   });
+  setInterval(showVal, 400);
 })();
 
 initState();
