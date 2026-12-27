@@ -131,6 +131,32 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
   96%,100%{opacity:0;transform:translateX(0)}
 }
 @keyframes hcbY{0%,100%{transform:translateY(0)}50%{transform:translateY(4px)}}
+/* 6.13：手动输入查重入口——三击标题弹出，5 秒自动淡出；点开是底部输入层（只比本地历史） */
+.qip{position:absolute;left:0;top:100%;margin-top:2px;z-index:31;display:none;opacity:0;pointer-events:auto}
+.qip.on{display:block;animation:qipIn .16s ease-out forwards}
+.qip span{display:inline-block;font-size:11.5px;line-height:1.2;font-weight:bold;letter-spacing:.2px;padding:6px 12px;border-radius:99px;white-space:nowrap;color:#1b6b62;background:rgba(231,246,244,.92);border:1px solid #8fd0c6;box-shadow:0 2px 8px rgba(42,157,143,.18)}
+@media (prefers-color-scheme:dark){.qip span{color:#9fe0d5;background:rgba(23,48,45,.92);border-color:#2f6159;box-shadow:0 2px 8px rgba(0,0,0,.45)}}
+@keyframes qipIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:translateY(0)}}
+.qip-mask{position:fixed;inset:0;background:rgba(0,0,0,.3);z-index:90;display:none}
+.qip-mask.show{display:block}
+.qip-panel{position:fixed;left:0;right:0;bottom:0;z-index:91;background:var(--bg-card);border-radius:16px 16px 0 0;box-shadow:0 -8px 28px rgba(0,0,0,.22);transform:translateY(105%);transition:transform .22s cubic-bezier(.25,.8,.25,1);display:flex;flex-direction:column;max-height:74vh;padding:14px 14px calc(14px + env(safe-area-inset-bottom)) 14px;box-sizing:border-box}
+.qip-panel.show{transform:translateY(0)}
+.qip-hd{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:bold;color:var(--text-main);padding-bottom:10px;flex-shrink:0}
+.qip-hd i{font-style:normal;font-size:11px;font-weight:normal;color:var(--text-light);font-family:inherit}
+.qip-x{margin-left:auto;font-size:12px;font-weight:bold;color:var(--text-sub);padding:4px 8px;border-radius:8px;cursor:pointer;-webkit-user-select:none;user-select:none}
+.qip-ta{width:100%;box-sizing:border-box;border:1px solid var(--border);background:var(--bg-input);border-radius:10px;padding:10px;font-size:13px;line-height:1.55;color:var(--text-main);font-family:ui-monospace,Menlo,monospace;resize:none;height:96px;outline:none;flex-shrink:0}
+.qip-ta:focus{border-color:#8fd0c6}
+.qip-go{margin-top:10px;align-self:flex-start;background:#2a9d8f;color:#fff;font-size:13px;font-weight:bold;padding:7px 18px;border-radius:99px;cursor:pointer;-webkit-user-select:none;user-select:none;flex-shrink:0}
+.qip-go.busy{opacity:.55}
+.qip-res{margin-top:10px;overflow-y:auto;min-height:0;flex:1;-webkit-overflow-scrolling:touch}
+.qpr{display:flex;gap:10px;align-items:flex-start;padding:7px 2px;border-bottom:1px dashed var(--border);font-size:12.5px}
+.qpr:last-child{border-bottom:none}
+.qpr-n{color:var(--text-main);font-family:ui-monospace,Menlo,monospace;white-space:nowrap}
+.qpr-c{margin-left:auto;text-align:right;white-space:nowrap;font-weight:bold}
+.qpr-c.ok{color:#2a9d8f}
+.qpr-c.dup{color:#c1121f}
+.qpr-c.bad{color:var(--text-light);font-weight:normal}
+.qip-foot{margin-top:8px;font-size:11.5px;color:var(--text-light);line-height:1.5;flex-shrink:0}
 .ta{color:#d4a037;font-size:12px;font-weight:bold;background:#fffaf0;padding:2px 10px;border-radius:12px;border:1px solid #f6e0b5;white-space:nowrap;margin-left:auto}
 .ta span{font-size:13px;font-weight:900}
 .cp{display:none;align-items:center;background:transparent;border:none;padding:2px 4px;font-size:13px;font-weight:bold;color:var(--gold);cursor:pointer;transition:all .2s;flex-shrink:0;white-space:nowrap}
@@ -567,7 +593,7 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
     <div class="tabs"><div class="tab active" data-type="ssq">双色球</div><div class="tab" data-type="dlt">大乐透</div><div class="tab" data-type="qxc">七星彩</div></div>
     <div class="ab"><div class="ms"><button class="mb active" data-mode="single">单式</button><button class="mb" data-mode="multi">复式</button></div><button class="ap" id="ap"><span class="c">✓</span><span>追加</span></button><div class="dv"></div><button class="hb" id="hb">记录 <span class="badge" id="badge">0</span></button></div>
   </div>
-  <div class="hp" id="hp"><div class="hh"><div class="ht" id="ht">选号记录</div><button class="ck" id="ck">核对</button><button class="cp" id="cp">复制</button><div class="ta" id="ta" style="display:none;">总计 <span id="tv">0</span> 元</div><button class="cb" id="cb">清空</button><div class="hcb" id="hcb"><span>双击查重</span></div></div><div class="kjstat" id="kjstat"></div><div class="hl" id="hl"></div></div>
+  <div class="hp" id="hp"><div class="hh"><div class="ht" id="ht">选号记录</div><button class="ck" id="ck">核对</button><button class="cp" id="cp">复制</button><div class="ta" id="ta" style="display:none;">总计 <span id="tv">0</span> 元</div><button class="cb" id="cb">清空</button><div class="hcb" id="hcb"><span>双击查重</span></div><div class="qip" id="qip"><span>输入查重</span></div></div><div class="kjstat" id="kjstat"></div><div class="hl" id="hl"></div></div>
   <div class="panel" id="mp"><div class="rd" id="rd"></div><div class="ra" id="ra"></div><div class="qp" id="qp" style="display:none"></div><div class="pr" id="pr"></div><div class="hot" id="hotw"></div><div class="pa" id="pa"></div></div>
 </div>
 <div class="btns collapsed" id="bottom-btns"><button class="btn br" id="rb"><span class="lbl lbl-full">🎲 机选填满</span><span class="lbl lbl-mini">🎲 机选</span></button><button class="btn bs" id="cf"><span class="lbl lbl-full">✅ 确认选号</span><span class="lbl lbl-mini">✅ 确认</span></button></div>
@@ -588,6 +614,15 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
   <div class="ctx-menu-item fill" id="ctx-fill">回填</div>
   <div class="ctx-menu-item add" id="ctx-add" style="display:none">追加到记录</div>
   <div class="ctx-menu-item cancel" id="ctx-cancel">取消</div>
+</div>
+<!-- 6.13：手动输入查重（只比本地历史数据，不联网、不碰记录） -->
+<div class="qip-mask" id="qipMask"></div>
+<div class="qip-panel" id="qipPanel">
+  <div class="qip-hd">输入号码查重<i id="qipSub">只比本地历史</i><span class="qip-x" id="qipX">关闭</span></div>
+  <textarea class="qip-ta" id="qipTa" placeholder="每行一注，可以直接粘贴&#10;例：01 04 07 11 15 19 + 03"></textarea>
+  <div class="qip-go" id="qipGo">查重</div>
+  <div class="qip-res" id="qipRes"></div>
+  <div class="qip-foot" id="qipFoot"></div>
 </div>
 <!-- 👇 在这里插入画廊的 HTML 👇 -->
 <!-- 全屏画廊层 -->
@@ -1640,6 +1675,7 @@ function hcOn(){ return hcOpen && Object.keys(dupMark).length>0; }
 function hcClose(){
   dupMark={};
   hcOpen=false;
+  qipHide();            // 6.13：关查重顺手把「输入查重」入口收掉
   renderList();
   toast('已关闭查重标记');
 }
@@ -2910,9 +2946,11 @@ function grpRecKey(g){
 function grpAppendRecord(kind, g){
   if(!g || !g.red || !g.red.length) return;
   const k = kind || grpKind[state.type] || 'max';
-  const same = state.list.some(i=> i.type===state.type && i.mode==='single' && i.src==='grp'
-    && i.gk===k && i.numbers && grpRecKey(i.numbers)===grpRecKey(g));
-  if(same){ toast('这一注已经在记录里了'); return; }
+  /* 6.13：去重范围放宽——原来只比「筛选追加」进来的那些（src:'grp' 且同类别），
+     现在普通记录里的同一注也算重复；只看号码，不看类别、也不看大乐透的「追加」标记。 */
+  const same = state.list.some(i=> i.type===state.type && i.mode==='single'
+    && i.numbers && grpRecKey(i.numbers)===grpRecKey(g));
+  if(same){ toast('记录里已经有这一注了'); return; }
   const nums = (state.type==='qxc')
     ? { orange:g.red.slice(), blue:g.blue.slice() }
     : { red:g.red.slice(), blue:g.blue.slice() };
@@ -2941,25 +2979,36 @@ function grpCtxOpen(anchor, kind, g){
   menu.style.top=top+'px'; menu.style.left=left+'px';
   isMenuLocked=true;
   const scEl = anchor.closest ? anchor.closest('.sc') : null;
-  if(scEl) scEl.classList.add('pressing');
+  // 6.13：按下期的 holding 收掉、换 pressing；并把别的记录压暗（与普通记录卡长按同一套观感）
+  if(scEl){ scEl.classList.remove('holding'); scEl.classList.add('pressing'); }
+  if(scEl) dimOthers(scEl);
   grpCtxJob=()=>grpAppendRecord(kind, g);
   overlay.classList.add('show'); menu.classList.add('show');
   try{ playFeedback('LIGHT'); }catch(e){}
 }
+/* 6.13：阈值与 grpSwipe 的 6px 对齐 —— 原来长按容差 8px、滑动 6px，中间那条 6~8px 的
+   模糊带会让横滑/竖滑时菜单照样弹出（实测横移 7px 停住 700ms 就弹）。另外按下即给
+   .sc 加 holding（与普通记录卡同一套浮起反馈），不再 480ms 内毫无响应。 */
 function grpBindCtxLongPress(anchor, kind, g){
   let t=null, sx=0, sy=0, moved=false;
+  const scEl = anchor.closest ? anchor.closest('.sc') : null;
+  const drop = ()=>{ clearTimeout(t); if(scEl) scEl.classList.remove('holding'); };
   anchor.addEventListener('touchstart', e=>{
     if(isMenuLocked) return;
     const p=e.touches[0]; sx=p.clientX; sy=p.clientY; moved=false;
     clearTimeout(t);
-    t=setTimeout(()=>{ if(moved) return; grpCtxOpen(anchor, kind, g); }, 480);
+    if(scEl) scEl.classList.add('holding');
+    t=setTimeout(()=>{
+      if(moved){ if(scEl) scEl.classList.remove('holding'); return; }
+      grpCtxOpen(anchor, kind, g);
+    }, 480);
   }, {passive:true});
   anchor.addEventListener('touchmove', e=>{
     const p=e.touches[0];
-    if(Math.abs(p.clientX-sx)>8 || Math.abs(p.clientY-sy)>8){ moved=true; clearTimeout(t); }
+    if(Math.abs(p.clientX-sx)>6 || Math.abs(p.clientY-sy)>6){ moved=true; drop(); }
   }, {passive:true});
-  anchor.addEventListener('touchend', ()=>{ clearTimeout(t); }, {passive:true});
-  anchor.addEventListener('touchcancel', ()=>{ clearTimeout(t); }, {passive:true});
+  anchor.addEventListener('touchend', drop, {passive:true});
+  anchor.addEventListener('touchcancel', drop, {passive:true});
 }
 (function bindGrpCtxAdd(){
   const add=document.getElementById('ctx-add'); if(!add) return;
@@ -2973,6 +3022,14 @@ function grpBindCtxLongPress(anchor, kind, g){
   };
   add.addEventListener('touchstart', fire, {passive:false});
   add.addEventListener('click', fire);
+})();
+/* 6.13：菜单「取消」改成常驻监听 —— 原来只有「普通记录卡长按」那条路才绑它，筛选卡长按
+   弹出的菜单里点「取消」没反应（实测菜单不关，只能点遮罩）。 */
+(function bindCtxCancel(){
+  const btn=document.getElementById('ctx-cancel'); if(!btn) return;
+  const fire=(ev)=>{ ev.stopPropagation(); if(ev.cancelable) ev.preventDefault(); hideCtxMenu(); };
+  btn.addEventListener('touchstart', fire, {passive:false});
+  btn.addEventListener('click', fire);
 })();
 function buildGrpFreq(){
   if(state.type==='qxc') return buildGrpFreqQxc();
@@ -3427,7 +3484,6 @@ function bindSwipe(item){
         }
         const newCopy = document.getElementById('ctx-copy');
         const newFill = document.getElementById('ctx-fill');
-        const newCancel = document.getElementById('ctx-cancel');
         const chCopy = (ev) => {
           ev.stopPropagation();
           ev.preventDefault();
@@ -3458,18 +3514,12 @@ function bindSwipe(item){
                              activeItem.type==='dlt' ? !!activeItem.isAppend : false);
           }, 50);
         };
-        const chCancel = (ev) => {
-          ev.stopPropagation();
-          ev.preventDefault();
-          hideCtxMenu();
-        };
+        /* 6.13：「取消」已改为常驻监听（见 bindCtxCancel），这里不再绑 */
         newCopy.addEventListener('touchstart', chCopy);
         newFill.addEventListener('touchstart', chFill);
-        newCancel.addEventListener('touchstart', chCancel);
         ctxHandlers = [
           {el:newCopy, fn:chCopy},
-          {el:newFill, fn:chFill},
-          {el:newCancel, fn:chCancel}
+          {el:newFill, fn:chFill}
         ];
       }, 500);
     }
@@ -3813,24 +3863,140 @@ btnConfirm.onclick = () => {
 };
 cp.onclick=copyRecords;
 // 6.8：双击页头标题＝查重开关（只认标题左/中 70%，右侧留给核对，避免误触）
+// 6.13：改成「连击结算」——2 击开/关查重，3 击弹「输入查重」入口。
+//        代价：双击开查重的角标会比原来晚 300ms 出现（第三击若在 300ms 内到，按三击算）。
 (function bindHcEntry(){
   const el=$('ht');
   if(!el) return;
-  let lastT=0,lastX=0,lastY=0;
+  let n=0, tm=0;
+  const flash=()=>{ el.classList.add('htap'); setTimeout(()=>el.classList.remove('htap'),130); };
+  const settle=()=>{
+    const c=n; n=0; clearTimeout(tm); tm=0;
+    if(c===2){ flash(); hcToggle(); }
+    else if(c>=3){ flash(); qipShow(); }
+  };
   el.addEventListener('click', e=>{
     const r=el.getBoundingClientRect();
     if(!r.width) return;
     if((e.clientX-r.left)/r.width > 0.7) return;   // 右侧 30% 不响应
-    const now=Date.now();
-    if(now-lastT<=320 && Math.abs(e.clientX-lastX)<24 && Math.abs(e.clientY-lastY)<24){
-      lastT=0;
-      el.classList.add('htap');
-      setTimeout(()=>el.classList.remove('htap'),130);
-      hcToggle();
-      return;
-    }
-    lastT=now; lastX=e.clientX; lastY=e.clientY;
+    n++;
+    if(tm) clearTimeout(tm);
+    if(n>=3){ settle(); return; }                   // 三击立刻结算，不再等
+    tm=setTimeout(settle, 300);
   });
+})();
+/* ===== 6.13：手动输入查重 =====
+   入口：单式下三击标题 → 「输入查重」胶囊，5 秒自动淡出。
+   口径：只跟本地 hist.txt 里的开奖号比（hcLoad 读本地文件，不调 hcUpdate 联网补期）；
+        不碰记录列表、不写存储、不标任何卡。 */
+let qipTimer=0;
+function qipShow(){
+  if(state.mode!=='single') return;          // 只在单式出现
+  const el=$('qip'); if(!el) return;
+  el.classList.remove('on'); void el.offsetWidth; el.classList.add('on');
+  clearTimeout(qipTimer);
+  qipTimer=setTimeout(()=>el.classList.remove('on'), 5000);
+}
+function qipHide(){
+  clearTimeout(qipTimer);
+  const el=$('qip'); if(el) el.classList.remove('on');
+}
+function qipClose(){
+  const p=$('qipPanel'), m=$('qipMask');
+  if(p) p.classList.remove('show');
+  if(m) m.classList.remove('show');
+}
+function qipOpen(){
+  qipHide();
+  const cfg=LOT[state.type], fg=cfg.groups[0], bg=cfg.groups[1];
+  const exF=Array.from({length:fg.count},(_,i)=> state.type==='qxc' ? String(i) : pad2(i+1)).join(' ');
+  const exB=Array.from({length:bg.count},(_,i)=> state.type==='qxc' ? String(i) : pad2(i+1)).join(' ');
+  const ta=$('qipTa');
+  if(ta) ta.placeholder='每行一注，可以直接粘贴\n例：'+exF+' + '+exB;
+  const res=$('qipRes'); if(res) res.innerHTML='';
+  const foot=$('qipFoot'); if(foot) foot.textContent='';
+  const sub=$('qipSub'); if(sub) sub.textContent='只比本地历史';
+  $('qipPanel').classList.add('show');
+  $('qipMask').classList.add('show');
+  setTimeout(()=>{ try{ ta.focus(); }catch(e){} }, 240);
+}
+/* 解析一行文本 → {ok, nums, note}；nums 的键跟 LOT 一致（双色球/大乐透 red+blue，七星彩 orange+blue） */
+function parseBetText(line, type){
+  const cfg=LOT[type], fg=cfg.groups[0], bg=cfg.groups[1];
+  let s=String(line||'');
+  s=s.replace(/[\uFF10-\uFF19]/g, c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0));  // 全角数字
+  s=s.replace(/＋/g,'+').replace(/[，、,；;：:\|｜]/g,' ');
+  s=s.replace(/复式\s*\d+\s*\+\s*\d+/g,' ');                                        // 「复式 7+2」向量，先剥掉
+  s=s.replace(/(双色球|大乐透|七星彩|单式|复式|追加|你好|号码|第|期)/g,' ');
+  const grab=t=>(String(t).match(/\d+/g)||[]).map(Number);
+  const plus=s.split('+');
+  let front, back;
+  if(plus.length>1){ front=grab(plus[0]); back=grab(plus.slice(1).join(' ')); }
+  else{
+    const all=grab(s);
+    front=all.slice(0, fg.count);
+    back=all.slice(fg.count);
+  }
+  const bad=m=>'格式不符：需要 '+fg.count+'+'+bg.count+(m?'（'+m+'）':'');
+  if(front.length!==fg.count) return {ok:false, note:bad('前区 '+front.length+' 个')};
+  if(back.length!==bg.count)  return {ok:false, note:bad('后区 '+back.length+' 个')};
+  const inRange=(arr,g)=>arr.every(n=>n>=g.min && n<=g.max);
+  if(!inRange(front,fg) || !inRange(back,bg)) return {ok:false, note:bad('号码超出范围')};
+  if(type!=='qxc'){
+    const dup=a=>new Set(a).size!==a.length;
+    if(dup(front)||dup(back)) return {ok:false, note:bad('有重复号')};
+    front=front.slice().sort((a,b)=>a-b);
+    back=back.slice().sort((a,b)=>a-b);
+  }
+  const nums={}; nums[fg.id]=front.slice(); nums[bg.id]=back.slice();
+  return {ok:true, nums:nums, note:''};
+}
+function qipFmtNums(nums, type){
+  const cfg=LOT[type], fg=cfg.groups[0], bg=cfg.groups[1];
+  const f=(nums[fg.id]||[]).map(n=> type==='qxc'?String(n):pad2(n)).join(' ');
+  const b=(nums[bg.id]||[]).map(n=> type==='qxc'?pad2(n):pad2(n)).join(' ');
+  return f+' + '+b;
+}
+async function qipRun(){
+  const res=$('qipRes'), foot=$('qipFoot'), go=$('qipGo');
+  if(!res||!go) return;
+  if(go.classList.contains('busy')) return;
+  const lines=String($('qipTa').value||'').split(/\r?\n/).map(t=>t.trim()).filter(Boolean);
+  if(!lines.length){ res.innerHTML='<div class="qpr"><div class="qpr-n">先贴号码进来</div></div>'; if(foot) foot.textContent=''; return; }
+  go.classList.add('busy');
+  const rows=lines.map(l=>{ const r=parseBetText(l, state.type); r.raw=l; return r; });
+  let histOK=true;
+  try{ await hcLoad(); }catch(e){ histOK=false; }
+  const h=HIST&&HIST[state.type];
+  const esc=t=>String(t).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+  let nDup=0, nOk=0, nBad=0;
+  const html=rows.map(r=>{
+    let cls='bad', txt=(r.note||'格式不符'), show=r.raw;
+    if(r.ok){
+      show=qipFmtNums(r.nums, state.type);
+      if(!histOK || !h){ cls='bad'; txt='本地历史数据缺失'; nBad++; }
+      else{
+        const hit=hcLookup({type:state.type, mode:'single', numbers:r.nums});
+        if(hit){ cls='dup'; txt=(hit.lv===1?'历史一等重号 ':'历史二等重号 ')+'第'+hit.issue+'期'; nDup++; }
+        else{ cls='ok'; txt='无历史重号'; nOk++; }
+      }
+    }else{ nBad++; }
+    return '<div class="qpr"><div class="qpr-n">'+esc(show)+'</div><div class="qpr-c '+cls+'">'+esc(txt)+'</div></div>';
+  }).join('');
+  res.innerHTML=html;
+  const parts=[];
+  if(nDup) parts.push(nDup+' 注重号');
+  if(nOk) parts.push(nOk+' 注无重号');
+  if(nBad) parts.push(nBad+' 注未比对');
+  if(foot) foot.textContent = '共 '+rows.length+' 注：'+parts.join('、')
+    + (h ? ('　｜　本地历史 '+h.count+' 期，至第 '+h.last+' 期') : '　｜　本地历史数据缺失');
+  go.classList.remove('busy');
+}
+(function bindQip(){
+  const q=$('qip'); if(q) q.addEventListener('click', qipOpen);
+  const x=$('qipX'); if(x) x.addEventListener('click', qipClose);
+  const m=$('qipMask'); if(m) m.addEventListener('click', qipClose);
+  const go=$('qipGo'); if(go) go.addEventListener('click', qipRun);
 })();
 
 $('cb').onclick=()=>{
