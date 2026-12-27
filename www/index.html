@@ -287,7 +287,9 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .mglb.c-red{color:#c1121f}
 .mglb.c-blue{color:#0a6fa8}
 .mglb.c-orange{color:#c2740c}
-.mgrow{display:grid;grid-template-columns:repeat(7,34px);gap:8px 6px;width:100%;justify-items:start}
+/* 6.13：复式号码块改成按卡片宽度自动换行（原来固定 7 列，320pt 小屏会溢出 8px）。
+   每个球 34px、列间距 6px、行间距 8px，左对齐；能放几个放几个，断行随屏宽浮动。 */
+.mgrow{display:flex;flex-wrap:wrap;gap:8px 6px;width:100%;justify-content:flex-start;align-content:flex-start}
 @media (prefers-color-scheme:dark){
   .mglb.c-red{color:#ff8f96}
   .mglb.c-blue{color:#6fb9e8}
@@ -3249,7 +3251,8 @@ function renderList(){
         div.classList.add('ml');
         const fn=[...item.numbers[fg.id]].sort((a,b)=>a-b); const bn=[...item.numbers[bg.id]].sort((a,b)=>a-b);
         const luckyCls = (item.isLucky && !kjOn) ? ' lucky' : '';   // 6.9.4：核对后金球让位给核对颜色
-        // 6.12：前后区分两块渲染，每块固定 7 列（断行与旧版一致），块左上挂组别小字
+        // 6.13：前后区分两块渲染，每块一个 .mgrow —— flex 换行，球 34px、列间距 6、行间距 8、左对齐，
+        // 每行放几个随卡片可用宽度浮动（手机 ~345 时 8 个，320pt 小屏 6 个）；块左上挂组别小字
         const mkF=n=>'<div class="'+colorOf(fg.colorClass,hitF(n))+luckyCls+'">'+pad2(n)+'</div>';
         const mkB=n=>'<div class="'+colorOf(bg.colorClass,hitB(n))+luckyCls+'">'+pad2(n)+'</div>';
         const mkBlk=(lab,cls,arr,mk)=>'<div class="mgrp"><div class="mglb c-'+cls+'">'+lab+'</div><div class="mgrow">'+arr.map(mk).join('')+'</div></div>';
