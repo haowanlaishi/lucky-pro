@@ -146,8 +146,10 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .qip-x{margin-left:auto;font-size:12px;font-weight:bold;color:var(--text-sub);padding:4px 8px;border-radius:8px;cursor:pointer;-webkit-user-select:none;user-select:none}
 .qip-ta{width:100%;box-sizing:border-box;border:1px solid var(--border);background:var(--bg-input);border-radius:10px;padding:10px;font-size:13px;line-height:1.55;color:var(--text-main);font-family:ui-monospace,Menlo,monospace;resize:none;height:96px;outline:none;flex-shrink:0}
 .qip-ta:focus{border-color:#8fd0c6}
-.qip-go{margin-top:10px;align-self:flex-start;background:#2a9d8f;color:#fff;font-size:13px;font-weight:bold;padding:7px 18px;border-radius:99px;cursor:pointer;-webkit-user-select:none;user-select:none;flex-shrink:0}
+.qip-acts{display:flex;gap:8px;margin-top:10px;flex-shrink:0}
+.qip-go{background:#2a9d8f;color:#fff;font-size:13px;font-weight:bold;padding:7px 18px;border-radius:99px;cursor:pointer;-webkit-user-select:none;user-select:none}
 .qip-go.busy{opacity:.55}
+.qip-clear{background:transparent;color:var(--text-sub);font-size:13px;font-weight:bold;padding:7px 16px;border-radius:99px;border:1px solid var(--border);cursor:pointer;-webkit-user-select:none;user-select:none}
 .qip-res{margin-top:10px;overflow-y:auto;min-height:0;flex:1;-webkit-overflow-scrolling:touch}
 .qpr{display:flex;gap:10px;align-items:flex-start;padding:7px 2px;border-bottom:1px dashed var(--border);font-size:12.5px}
 .qpr:last-child{border-bottom:none}
@@ -620,7 +622,7 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 <div class="qip-panel" id="qipPanel">
   <div class="qip-hd">输入号码查重<i id="qipSub">只比本地历史</i><span class="qip-x" id="qipX">关闭</span></div>
   <textarea class="qip-ta" id="qipTa" placeholder="每行一注，可以直接粘贴&#10;例：01 04 07 11 15 19 + 03"></textarea>
-  <div class="qip-go" id="qipGo">查重</div>
+  <div class="qip-acts"><div class="qip-go" id="qipGo">查重</div><div class="qip-clear" id="qipClear">清空</div></div>
   <div class="qip-res" id="qipRes"></div>
   <div class="qip-foot" id="qipFoot"></div>
 </div>
@@ -3906,13 +3908,20 @@ function qipClose(){
   if(p) p.classList.remove('show');
   if(m) m.classList.remove('show');
 }
+function qipClear(){
+  const ta=$('qipTa'), res=$('qipRes'), foot=$('qipFoot');
+  if(ta){ ta.value=''; try{ ta.focus(); }catch(e){} }
+  if(res) res.innerHTML='';
+  if(foot) foot.textContent='';
+}
 function qipOpen(){
   qipHide();
   const cfg=LOT[state.type], fg=cfg.groups[0], bg=cfg.groups[1];
   const exF=Array.from({length:fg.count},(_,i)=> state.type==='qxc' ? String(i) : pad2(i+1)).join(' ');
   const exB=Array.from({length:bg.count},(_,i)=> state.type==='qxc' ? String(i) : pad2(i+1)).join(' ');
   const ta=$('qipTa');
-  if(ta) ta.placeholder='每行一注，可以直接粘贴\n例：'+exF+' + '+exB;
+  /* 6.13：每次打开都是一张白纸（textarea / 结果 / 尾行全清），配一颗「清空」按钮换批再查 */
+  if(ta){ ta.value=''; ta.placeholder='每行一注，可以直接粘贴\n例：'+exF+' + '+exB; }
   const res=$('qipRes'); if(res) res.innerHTML='';
   const foot=$('qipFoot'); if(foot) foot.textContent='';
   const sub=$('qipSub'); if(sub) sub.textContent='只比本地历史';
@@ -3997,6 +4006,7 @@ async function qipRun(){
   const x=$('qipX'); if(x) x.addEventListener('click', qipClose);
   const m=$('qipMask'); if(m) m.addEventListener('click', qipClose);
   const go=$('qipGo'); if(go) go.addEventListener('click', qipRun);
+  const cl=$('qipClear'); if(cl) cl.addEventListener('click', qipClear);
 })();
 
 $('cb').onclick=()=>{
