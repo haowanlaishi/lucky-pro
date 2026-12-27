@@ -106,8 +106,8 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .hp{display:none;position:relative;background:var(--glass-bg);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);width:100%;max-width:400px;border-radius:16px;padding:12px;box-shadow:0 8px 32px var(--shadow);margin-bottom:15px;border:1px solid rgba(255,255,255,0.6);flex-direction:column;gap:12px;transition:height .3s;max-height:calc(100dvh - 180px);}
 .hp.show{display:flex;animation:sd .3s}
 /* 6.12：记录面板打开时整页锁死，面板吃满剩余高度，只让内部列表滚
-   6.13：面板底边距屏幕底定为 8px（绝对值，不叠 env；真机上会压进安全区，用户确认接受） */
-.app-scroll.lock{overflow:hidden;overscroll-behavior:none;padding-bottom:8px}
+   6.13：面板底边距屏幕底定为 15px（绝对值，不叠 env；真机上会压进安全区约 19px，用户确认接受） */
+.app-scroll.lock{overflow:hidden;overscroll-behavior:none;padding-bottom:15px}
 .app-scroll.lock .hp{margin-bottom:0}
 .hp.show{flex:1;min-height:0;max-height:none}
 @keyframes sd{from{opacity:0;transform:translateY(-10px)}to{opacity:1;transform:translateY(0)}}
@@ -1178,7 +1178,26 @@ function buildCopyText(){
   if(d.length===0 && !gItem) return null;
 
   const cfg = LOT[state.type]; 
-  const head = '你好，' + cfg.name + (state.mode==='multi'?'复式':'');
+  let head = '你好，' + cfg.name;
+  /* 6.13：复式标题由号码决定——
+     ① 全部记录都正好是基础向量（双色球 6+1 / 大乐透 5+2）→ 不写「复式」（它们本质上就是普通一注）；
+     ② 否则写「复式」；③ 只有一条、且超出基础向量时，额外带上向量「复式 7+2」。
+     多条时向量可能各不相同，标题只有一行，写哪个都误导，所以数字只认单条。 */
+  if(state.mode==='multi'){
+    const fg=cfg.groups[0], bg=cfg.groups[1];
+    if(bg){
+      const dim=it=>[(it.numbers[fg.id]||[]).length, (it.numbers[bg.id]||[]).length];
+      const isBase=it=>{ const x=dim(it); return x[0]===fg.count && x[1]===bg.count; };
+      const allBase = d.length>0 && d.every(isBase);
+      if(!allBase) head += '复式';
+      if(d.length===1){
+        const [rn,bn]=dim(d[0]);
+        if(rn>fg.count || bn>bg.count) head += ' ' + rn + '+' + bn;
+      }
+    }else{
+      head += '复式';
+    }
+  }
   const items = d.slice(); if(gItem) items.push(gItem);
 
   // 👈 单式多条同号合并（所有彩种通用）；组一注与记录不同号时不合并，逐行列出
@@ -4422,10 +4441,6 @@ qp.addEventListener('touchend', e=>{
     r5LastTap=now; r5LastX=t.clientX; r5LastY=t.clientY;
   }
 }, {passive:true});
-
-/* 6.13：临时清理——删掉已下线的底部留白试验控件留下的两个键。
-   这个 App 在真机上跑过一次就能删掉下面这一行（幂等，重复跑无害）。 */
-try{ localStorage.removeItem('saPick'); localStorage.removeItem('saPB'); }catch(e){}
 
 initState();
 render();
