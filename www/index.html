@@ -132,10 +132,11 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 }
 @keyframes hcbY{0%,100%{transform:translateY(0)}50%{transform:translateY(4px)}}
 /* 6.13：手动输入查重入口——三击标题弹出，5 秒自动淡出；点开是底部输入层（只比本地历史） */
-.qip{position:absolute;left:0;top:100%;margin-top:2px;z-index:31;display:none;opacity:0;pointer-events:auto}
-.qip.on{display:block;animation:qipIn .16s ease-out forwards}
-.qip span{display:inline-block;font-size:11.5px;line-height:1.2;font-weight:bold;letter-spacing:.2px;padding:6px 12px;border-radius:99px;white-space:nowrap;color:#1b6b62;background:rgba(231,246,244,.92);border:1px solid #8fd0c6;box-shadow:0 2px 8px rgba(42,157,143,.18)}
-@media (prefers-color-scheme:dark){.qip span{color:#9fe0d5;background:rgba(23,48,45,.92);border-color:#2f6159;box-shadow:0 2px 8px rgba(0,0,0,.45)}}
+.hm{position:absolute;left:0;top:100%;margin-top:2px;z-index:31;display:none;opacity:0;pointer-events:auto}
+.hm.on{display:flex;gap:6px;animation:qipIn .16s ease-out forwards}
+.hm b{display:inline-block;font-size:11.5px;line-height:1.2;font-weight:bold;letter-spacing:.2px;padding:6px 12px;border-radius:99px;white-space:nowrap;color:#1b6b62;background:rgba(231,246,244,.92);border:1px solid #8fd0c6;box-shadow:0 2px 8px rgba(42,157,143,.18);cursor:pointer;-webkit-user-select:none;user-select:none}
+.hm b.on{color:#b4530f;background:rgba(255,242,230,.95);border-color:#efb27e;box-shadow:0 2px 8px rgba(214,120,32,.22)}
+@media (prefers-color-scheme:dark){.hm b{color:#9fe0d5;background:rgba(23,48,45,.92);border-color:#2f6159;box-shadow:0 2px 8px rgba(0,0,0,.45)}.hm b.on{color:#f0b880;background:rgba(52,35,20,.95);border-color:#7a4f27}}
 @keyframes qipIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:translateY(0)}}
 .qip-mask{position:fixed;inset:0;background:rgba(0,0,0,.3);z-index:90;display:none}
 .qip-mask.show{display:block}
@@ -595,7 +596,7 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
     <div class="tabs"><div class="tab active" data-type="ssq">双色球</div><div class="tab" data-type="dlt">大乐透</div><div class="tab" data-type="qxc">七星彩</div></div>
     <div class="ab"><div class="ms"><button class="mb active" data-mode="single">单式</button><button class="mb" data-mode="multi">复式</button></div><button class="ap" id="ap"><span class="c">✓</span><span>追加</span></button><div class="dv"></div><button class="hb" id="hb">记录 <span class="badge" id="badge">0</span></button></div>
   </div>
-  <div class="hp" id="hp"><div class="hh"><div class="ht" id="ht">选号记录</div><button class="ck" id="ck">核对</button><button class="cp" id="cp">复制</button><div class="ta" id="ta" style="display:none;">总计 <span id="tv">0</span> 元</div><button class="cb" id="cb">清空</button><div class="hcb" id="hcb"><span>双击查重</span></div><div class="qip" id="qip"><span>输入查重</span></div></div><div class="kjstat" id="kjstat"></div><div class="hl" id="hl"></div></div>
+  <div class="hp" id="hp"><div class="hh"><div class="ht" id="ht">选号记录</div><button class="ck" id="ck">核对</button><button class="cp" id="cp">复制</button><div class="ta" id="ta" style="display:none;">总计 <span id="tv">0</span> 元</div><button class="cb" id="cb">清空</button><div class="hcb" id="hcb"><span>双击查重</span></div><div class="hm" id="hm"><b id="hmRec">记录查重</b><b id="hmInput">输入查重</b></div></div><div class="kjstat" id="kjstat"></div><div class="hl" id="hl"></div></div>
   <div class="panel" id="mp"><div class="rd" id="rd"></div><div class="ra" id="ra"></div><div class="qp" id="qp" style="display:none"></div><div class="pr" id="pr"></div><div class="hot" id="hotw"></div><div class="pa" id="pa"></div></div>
 </div>
 <div class="btns collapsed" id="bottom-btns"><button class="btn br" id="rb"><span class="lbl lbl-full">🎲 机选填满</span><span class="lbl lbl-mini">🎲 机选</span></button><button class="btn bs" id="cf"><span class="lbl lbl-full">✅ 确认选号</span><span class="lbl lbl-mini">✅ 确认</span></button></div>
@@ -1677,7 +1678,7 @@ function hcOn(){ return hcOpen && Object.keys(dupMark).length>0; }
 function hcClose(){
   dupMark={};
   hcOpen=false;
-  qipHide();            // 6.13：关查重顺手把「输入查重」入口收掉
+  hmHide();             // 6.14：关查重顺手把入口菜单收掉
   renderList();
   toast('已关闭查重标记');
 }
@@ -1733,6 +1734,7 @@ function hcbHasRecs(){
   return src.some(i=> i.type===state.type && i.mode===state.mode);
 }
 function hcbNeed(){
+  return false;   // 6.14：双击已改为出菜单，这颗「双击查重」指路气泡先隐藏
   if(state.view==='star') return false;      // 收藏页不提示
   if(HCB_COLD[state.type]) return false;     // 本次启动该彩种已提示过
   if(!hcbHasRecs()) return false;            // 6.12：当前彩种+当前模式一条记录都没有就不提示（也不消耗本次启动的标记）
@@ -3870,39 +3872,69 @@ cp.onclick=copyRecords;
 (function bindHcEntry(){
   const el=$('ht');
   if(!el) return;
-  let n=0, tm=0;
+  let lastT=0,lastX=0,lastY=0;
   const flash=()=>{ el.classList.add('htap'); setTimeout(()=>el.classList.remove('htap'),130); };
-  const settle=()=>{
-    const c=n; n=0; clearTimeout(tm); tm=0;
-    if(c===2){ flash(); hcToggle(); }
-    else if(c>=3){ flash(); qipShow(); }
-  };
   el.addEventListener('click', e=>{
     const r=el.getBoundingClientRect();
     if(!r.width) return;
     if((e.clientX-r.left)/r.width > 0.7) return;   // 右侧 30% 不响应
-    n++;
-    if(tm) clearTimeout(tm);
-    if(n>=3){ settle(); return; }                   // 三击立刻结算，不再等
-    tm=setTimeout(settle, 300);
+    const now=Date.now();
+    if(now-lastT<=320 && Math.abs(e.clientX-lastX)<24 && Math.abs(e.clientY-lastY)<24){
+      lastT=0; flash();
+      if(state.mode!=='single'){ hcToggle(); return; }  // 6.14：复式保持双击直接查重
+      const m=$('hm');
+      if(m && m.classList.contains('on')) hmHide(); else hmShow();
+      return;
+    }
+    lastT=now; lastX=e.clientX; lastY=e.clientY;
   });
 })();
 /* ===== 6.13：手动输入查重 =====
    入口：单式下三击标题 → 「输入查重」胶囊，5 秒自动淡出。
    口径：只跟本地 hist.txt 里的开奖号比（hcLoad 读本地文件，不调 hcUpdate 联网补期）；
         不碰记录列表、不写存储、不标任何卡。 */
-let qipTimer=0;
-function qipShow(){
-  if(state.mode!=='single') return;          // 只在单式出现
-  const el=$('qip'); if(!el) return;
+let hmTimer=0;
+function hmRefresh(){
+  const b=$('hmRec'); if(!b) return;
+  const on=hcOn();
+  b.textContent = on ? '关闭查重' : '记录查重';
+  b.classList.toggle('on', on);
+}
+function hmShow(){
+  if(state.mode!=='single') return;          // 6.14：菜单只在单式出现
+  const el=$('hm'); if(!el) return;
+  hmRefresh();
   el.classList.remove('on'); void el.offsetWidth; el.classList.add('on');
-  clearTimeout(qipTimer);
-  qipTimer=setTimeout(()=>el.classList.remove('on'), 5000);
+  clearTimeout(hmTimer);
+  // 5 秒自动淡出；一旦点过「记录查重」（查重开启），不再自动消失，等手动关
+  hmTimer=setTimeout(()=>{ if(!hcOn()) hmHide(); }, 5000);
 }
-function qipHide(){
-  clearTimeout(qipTimer);
-  const el=$('qip'); if(el) el.classList.remove('on');
+function hmHide(){
+  clearTimeout(hmTimer);
+  const el=$('hm'); if(el) el.classList.remove('on');
 }
+(function bindHm(){
+  const m=$('hm'), rec=$('hmRec'), inp=$('hmInput'), ht=$('ht');
+  if(!m) return;
+  if(rec) rec.addEventListener('click', e=>{
+    e.stopPropagation();
+    hcToggle();
+    if(hcOn()){ hmRefresh(); clearTimeout(hmTimer); }   // 开启：菜单留着，等手动关
+    else { hmRefresh(); hmHide(); }                     // 关闭查重：文字复原后菜单一并收起
+  });
+  if(inp) inp.addEventListener('click', e=>{
+    e.stopPropagation();
+    hmHide();
+    qipOpen();
+  });
+  // 点空白收起（点标题栏本身交给双击判定，这里不收）
+  document.addEventListener('click', e=>{
+    if(!m.classList.contains('on')) return;
+    if(m.contains(e.target)) return;
+    if(ht && ht.contains(e.target)) return;
+    hmHide();
+  }, true);
+})();
 function qipClose(){
   const p=$('qipPanel'), m=$('qipMask');
   if(p) p.classList.remove('show');
@@ -3915,7 +3947,7 @@ function qipClear(){
   if(foot) foot.textContent='';
 }
 function qipOpen(){
-  qipHide();
+  hmHide();
   const cfg=LOT[state.type], fg=cfg.groups[0], bg=cfg.groups[1];
   const exF=Array.from({length:fg.count},(_,i)=> state.type==='qxc' ? String(i) : pad2(i+1)).join(' ');
   const exB=Array.from({length:bg.count},(_,i)=> state.type==='qxc' ? String(i) : pad2(i+1)).join(' ');
@@ -4002,7 +4034,6 @@ async function qipRun(){
   go.classList.remove('busy');
 }
 (function bindQip(){
-  const q=$('qip'); if(q) q.addEventListener('click', qipOpen);
   const x=$('qipX'); if(x) x.addEventListener('click', qipClose);
   const m=$('qipMask'); if(m) m.addEventListener('click', qipClose);
   const go=$('qipGo'); if(go) go.addEventListener('click', qipRun);
