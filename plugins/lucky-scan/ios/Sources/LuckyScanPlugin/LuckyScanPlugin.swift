@@ -73,6 +73,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     private var busy = false
     private var done = false
     private var lastTry: CFTimeInterval = 0
+    private var hitStreak = 0
     private let tryInterval: CFTimeInterval = 0.45
 
     private let tint = UIColor(red: 0.18, green: 0.66, blue: 0.58, alpha: 1)
@@ -244,7 +245,9 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     private func startSession() {
         guard !done else { return }
         session.beginConfiguration()
-        if session.canSetSessionPreset(.hd1280x720) {
+        if session.canSetSessionPreset(.hd1920x1080) {
+            session.sessionPreset = .hd1920x1080
+        } else if session.canSetSessionPreset(.hd1280x720) {
             session.sessionPreset = .hd1280x720
         } else {
             session.sessionPreset = .high
@@ -268,6 +271,9 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
             try device.lockForConfiguration()
             if device.isFocusModeSupported(.continuousAutoFocus) {
                 device.focusMode = .continuousAutoFocus
+            }
+            if device.isAutoFocusRangeRestrictionSupported {
+                device.autoFocusRangeRestriction = .near
             }
             device.unlockForConfiguration()
         } catch {
@@ -328,6 +334,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
         request.recognitionLanguages = ["zh-Hans", "en-US"]
+        request.minimumTextHeight = 0.008
 
         // 连接方向已固定为 portrait，帧方向与预览一致
         let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
@@ -341,6 +348,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     private func handleRecognition(_ request: VNRequest, _ error: Error?) {
         guard !done else { return }
         guard error == nil, let observed = request.results as? [VNRecognizedTextObservation], !observed.isEmpty else {
+            hitStreak = 0
             setTip("没读到文字，请靠近一点，把号码区对准框内")
             return
         }
@@ -353,12 +361,21 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
             }
         }
 
-        // 粗筛：至少要有一行含 4 个以上数字，否则认为没对准号码区（继续扫，不收工）
-        let digitHeavy = lines.filter { line in
-            line.filter { $0.isNumber }.count >= 4
+        // 完整一注的门槛：单行至少 6 个数字（双色球 6+1、大乐透 5+2、七星彩 7 都过线；
+        // 只有前区 5 个的残行过不了，避免把半行当成一注收工）
+        let strong = lines.filter { line in
+            line.filter { $0.isNumber }.count >= 6
         }
-        if digitHeavy.isEmpty {
-            setTip("没读到号码，请把号码区放进框内再试")
+        if strong.isEmpty {
+            hitStreak = 0
+            setTip("号码还不完整，再靠近一点、让号码占满框")
+            return
+        }
+
+        // 连续 2 帧都读到完整号码才收工，避免抓到刚对焦时的糊帧
+        hitStreak += 1
+        if hitStreak < 2 {
+            setTip("已读到号码，确认中…")
             return
         }
 
