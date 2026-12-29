@@ -54,7 +54,7 @@ public class LuckyScanPlugin: CAPPlugin, CAPBridgedPlugin {
 
 // 6.18：改用视频流取帧（AVCaptureVideoDataOutput），不再调 capturePhoto —— 系统快门声随之消失。
 // 相机一开就连续识别（每 0.45s 一帧），识别到号码自动收工；引导框加四角描边 + 扫描光带，成功时变绿放大。
-final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputSampleBufferDelegate {
+final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputSampleBufferDelegate, AVCapturePhotoCaptureDelegate {
 
     var onFinish: (([String], String?) -> Void)?
 
@@ -69,6 +69,14 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     private let scanLayer = CAGradientLayer()
     private let tipLabel = UILabel()
     private let closeButton = UIButton(type: .system)
+    private let modeButton = UIButton(type: .system)
+    private let shotButton = UIButton(type: .system)
+
+    private let photoOutput = AVCapturePhotoOutput()
+    private var photoReady = false
+    /// true = 实时（视频流取帧，无声）；false = 抓帧（拍一张照片，有快门声）
+    private var liveMode = true
+    private let modeKey = "lucky_scan_mode"
 
     private var busy = false
     private var done = false
@@ -92,7 +100,9 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
+        liveMode = (UserDefaults.standard.string(forKey: modeKey) ?? "live") != "photo"
         buildUI()
+        applyModeUI()
         requestPermission()
     }
 
@@ -151,16 +161,110 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         closeButton.addTarget(self, action: #selector(tapClose), for: .touchUpInside)
         view.addSubview(closeButton)
 
+        modeButton.setTitle("实时", for: .normal)
+        modeButton.setTitleColor(tint, for: .normal)
+        modeButton.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
+        modeButton.backgroundColor = UIColor(white: 0, alpha: 0.45)
+        modeButton.layer.cornerRadius = 16
+        modeButton.layer.borderWidth = 1
+        modeButton.layer.borderColor = tint.withAlphaComponent(0.7).cgColor
+        modeButton.translatesAutoresizingMaskIntoConstraints = false
+        modeButton.addTarget(self, action: #selector(tapMode), for: .touchUpInside)
+        view.addSubview(modeButton)
+
+        shotButton.setTitle("抓一帧", for: .normal)
+        shotButton.setTitleColor(.white, for: .normal)
+        shotButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .bold)
+        shotButton.backgroundColor = tint
+        shotButton.layer.cornerRadius = 22
+        shotButton.translatesAutoresizingMaskIntoConstraints = false
+        shotButton.addTarget(self, action: #selector(tapShot), for: .touchUpInside)
+        shotButton.isHidden = true
+        view.addSubview(shotButton)
+
         NSLayoutConstraint.activate([
             tipLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
             tipLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
-            tipLabel.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -40),
+            tipLabel.bottomAnchor.constraint(equalTo: shotButton.topAnchor, constant: -14),
 
             closeButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             closeButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 10),
             closeButton.widthAnchor.constraint(equalToConstant: 64),
-            closeButton.heightAnchor.constraint(equalToConstant: 32)
+            closeButton.heightAnchor.constraint(equalToConstant: 32),
+
+            modeButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -18),
+            modeButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 10),
+            modeButton.widthAnchor.constraint(equalToConstant: 68),
+            modeButton.heightAnchor.constraint(equalToConstant: 32),
+
+            shotButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            shotButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -30),
+            shotButton.widthAnchor.constraint(equalToConstant: 120),
+            shotButton.heightAnchor.constraint(equalToConstant: 44)
         ])
+    }
+
+    /// 模式切换后同步界面：抓帧模式显示按钮、停掉实时累积与扫描线
+    private func applyModeUI() {
+        syncPhotoOutput()
+        modeButton.setTitle(liveMode ? "实时" : "抓帧", for: .normal)
+        modeButton.setTitleColor(liveMode ? tint : okTint, for: .normal)
+        modeButton.layer.borderColor = (liveMode ? tint : okTint).withAlphaComponent(0.7).cgColor
+        shotButton.isHidden = liveMode
+        scanLayer.isHidden = !liveMode
+        resetCollect()
+        if liveMode {
+            setTip("对准票面的号码区，正在识别…")
+        } else if photoReady {
+            setTip("调好画面后，点下方「抓一帧」")
+        } else {
+            setTip("这台设备不支持抓帧，请切回「实时」")
+        }
+    }
+
+    private func resetCollect() {
+        collected.removeAll()
+        lastFrameSig = ""
+        stableStreak = 0
+        firstTry = 0
+    }
+
+    /// 会话在跑时按模式增删照片输出（切过去预览会闪一下，但实时模式的视频格式不受牵连）
+    private func syncPhotoOutput() {
+        guard session.isRunning else { return }
+        if !liveMode, !photoReady {
+            if session.canAddOutput(photoOutput) {
+                session.beginConfiguration()
+                session.addOutput(photoOutput)
+                session.commitConfiguration()
+                photoReady = true
+            } else {
+                setTip("这台设备不支持抓帧，只能实时识别")
+            }
+        } else if liveMode, photoReady {
+            session.beginConfiguration()
+            session.removeOutput(photoOutput)
+            session.commitConfiguration()
+            photoReady = false
+        }
+    }
+
+    @objc private func tapMode() {
+        liveMode.toggle()
+        UserDefaults.standard.set(liveMode ? "live" : "photo", forKey: modeKey)
+        applyModeUI()
+    }
+
+    @objc private func tapShot() {
+        guard !done, !busy else { return }
+        guard photoReady, session.isRunning else {
+            setTip("相机没准备好，切回「实时」再试")
+            return
+        }
+        busy = true
+        setTip("正在拍照…")
+        let settings = AVCapturePhotoSettings()
+        photoOutput.capturePhoto(with: settings, delegate: self)
     }
 
     /// 引导框：横向 86% 宽不变；高度拉长成竖状（实票是一注一行、多注往下叠），顶部上提到屏高 16%
@@ -294,6 +398,13 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         videoOutput.setSampleBufferDelegate(self, queue: videoQueue)
         if session.canAddOutput(videoOutput) { session.addOutput(videoOutput) }
 
+        // 照片输出只在“抓帧”模式挂载：避免它拖低实时模式的视频格式，两个模式对比才公平
+        photoReady = false
+        if !liveMode, session.canAddOutput(photoOutput) {
+            session.addOutput(photoOutput)
+            photoReady = true
+        }
+
         do {
             try device.lockForConfiguration()
             if device.isFocusModeSupported(.continuousAutoFocus) {
@@ -377,7 +488,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     // MARK: - 取帧
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        guard !done, !busy else { return }
+        guard liveMode, !done, !busy else { return }
         let now = CACurrentMediaTime()
         if now - lastTry < tryInterval { return }
         lastTry = now
@@ -446,15 +557,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
 
         // 收工：已读到至少一行完整号码，且连续 2 帧读到完全相同的行集合（框内读全了）
         if (strongCount > 0 && stableStreak >= 1) || (timeout && !collected.isEmpty) {
-            done = true
-            markSuccess()
-            stopSessionIfNeeded()
-            let result = collected.map { $0.text }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
-                self.dismiss(animated: true) {
-                    self.onFinish?(result, nil)
-                }
-            }
+            succeed(with: collected.map { $0.text })
             return
         }
 
@@ -471,8 +574,8 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     }
 
     /// 把 Vision 的文本块按“同一视觉行”合并：
-    /// y 中心差小于 0.6 倍行高 → 同一行，按 x 从左到右用空格拼起来。
-    /// 这样“01 05 08 12 19”和“+ 03 07”被切成的两块会重新变成一行。
+    /// 垂直区间重叠 ≥ 较小行高的 50% → 同一行，按 x 从左到右用空格拼起来。
+    /// 用重叠而不是“y 中心差”，是因为票面倾斜时同一行左右两端的中心 y 会差出半行高。
     private func mergeVisualLines(_ obs: [VNRecognizedTextObservation]?) -> [String] {
         guard let obs = obs, !obs.isEmpty else { return [] }
         var items: [(box: CGRect, text: String)] = []
@@ -488,16 +591,98 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
 
         var groups: [[(box: CGRect, text: String)]] = []
         for it in items {
-            if let idx = groups.indices.last,
-               let ref = groups[idx].first,
-               abs(ref.box.midY - it.box.midY) < max(ref.box.height, it.box.height) * 0.6 {
-                groups[idx].append(it)
-            } else {
-                groups.append([it])
+            var placed = false
+            if let idx = groups.indices.last, let ref = groups[idx].first {
+                let overlap = min(ref.box.maxY, it.box.maxY) - max(ref.box.minY, it.box.minY)
+                let smaller = min(ref.box.height, it.box.height)
+                if smaller > 0 && overlap > smaller * 0.5 {
+                    groups[idx].append(it)
+                    placed = true
+                }
             }
+            if !placed { groups.append([it]) }
         }
         return groups.map { g in
             g.sorted { $0.box.minX < $1.box.minX }.map { $0.text }.joined(separator: " ")
+        }
+    }
+
+    // MARK: - 抓帧（照片）路径
+
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
+        busy = false
+        guard !done else { return }
+        guard error == nil,
+              let data = photo.fileDataRepresentation(),
+              let image = UIImage(data: data),
+              let cg = image.cgImage else {
+            setTip("拍照失败，再点一次「抓一帧」")
+            return
+        }
+        recognizePhoto(cg, orientation: cgOrientation(image.imageOrientation))
+    }
+
+    private func cgOrientation(_ o: UIImage.Orientation) -> CGImagePropertyOrientation {
+        switch o {
+        case .up: return .up
+        case .down: return .down
+        case .left: return .left
+        case .right: return .right
+        case .upMirrored: return .upMirrored
+        case .downMirrored: return .downMirrored
+        case .leftMirrored: return .leftMirrored
+        case .rightMirrored: return .rightMirrored
+        @unknown default: return .up
+        }
+    }
+
+    /// 抓帧模式：一张照片只识别一次，命中完整号码就收工（不做多帧累积）
+    private func recognizePhoto(_ cgImage: CGImage, orientation: CGImagePropertyOrientation) {
+        busy = true
+        setTip("正在识别…")
+        let request = VNRecognizeTextRequest { [weak self] req, err in
+            guard let self = self else { return }
+            DispatchQueue.main.async {
+                self.busy = false
+                guard !self.done else { return }
+                let lines = self.mergeVisualLines(req.results as? [VNRecognizedTextObservation])
+                let strong = lines.filter { $0.filter { $0.isNumber }.count >= 6 }
+                if err != nil || strong.isEmpty {
+                    self.setTip("没读到完整号码，把票放正、让号码占满框，再点「抓一帧」")
+                    return
+                }
+                self.succeed(with: lines)
+            }
+        }
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        request.recognitionLanguages = ["zh-Hans", "en-US"]
+        request.minimumTextHeight = 0.008
+        // 照片分辨率和比例可能与预览不同，框的映射不可靠 → 整张识别，引导框只作取景提示
+
+        let handler = VNImageRequestHandler(cgImage: cgImage, orientation: orientation, options: [:])
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                try handler.perform([request])
+            } catch {
+                DispatchQueue.main.async {
+                    self.busy = false
+                    self.setTip("识别出错，再点一次「抓一帧」")
+                }
+            }
+        }
+    }
+
+    /// 实时、抓帧两条路径共用的收工动作
+    private func succeed(with lines: [String]) {
+        guard !done else { return }
+        done = true
+        markSuccess()
+        stopSessionIfNeeded()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
+            self.dismiss(animated: true) {
+                self.onFinish?(lines, nil)
+            }
         }
     }
 
