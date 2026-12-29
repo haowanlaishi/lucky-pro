@@ -21,6 +21,9 @@ jobs:
       - name: Sync web app into iOS project
         run: npx cap sync ios
 
+      - name: Drop unused gallery images
+        run: rm -f ios/App/App/public/images/{32..99}.webp
+
       - name: Verify bundle
         run: |
           echo "=== 产物入口 ==="
@@ -31,7 +34,7 @@ jobs:
           test "$COUNT" -ge 2
           echo "=== 图片资源 ==="
           ls ios/App/App/public/images | wc -l
-          test -f ios/App/App/public/images/99.webp
+          test -f ios/App/App/public/images/31.webp
           echo "=== iOS 侧配置 ==="
           cat ios/App/App/capacitor.config.json
           grep -q "CapacitorHttp" ios/App/App/capacitor.config.json
