@@ -82,6 +82,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
 
     private let photoOutput = AVCapturePhotoOutput()
     private var photoReady = false
+    private var videoReady = false
     /// true = 实时（视频流取帧，无声）；false = 抓帧（拍一张照片，有快门声）
     private var liveMode = true
     private let modeKey = "lucky_scan_mode"
@@ -111,7 +112,8 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
-        liveMode = (UserDefaults.standard.string(forKey: modeKey) ?? "live") != "photo"
+        // 默认抓帧（稳定准确更好），用户切过就按记忆来
+        liveMode = (UserDefaults.standard.string(forKey: modeKey) ?? "photo") != "live"
         buildUI()
         applyModeUI()
         requestPermission()
@@ -217,7 +219,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
 
     /// 模式切换后同步界面：抓帧模式显示按钮、停掉实时累积与扫描线
     private func applyModeUI() {
-        syncPhotoOutput()
+        syncOutputs()
         modeButton.setTitle(liveMode ? "实时" : "抓帧", for: .normal)
         modeButton.setTitleColor(liveMode ? tint : okTint, for: .normal)
         modeButton.layer.borderColor = (liveMode ? tint : okTint).withAlphaComponent(0.7).cgColor
@@ -226,10 +228,8 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         resetCollect()
         if liveMode {
             setTip("让票边与绿框平行，正在识别…")
-        } else if photoReady {
-            setTip("调好画面后，点下方「抓一帧」")
         } else {
-            setTip("这台设备不支持抓帧，请切回「实时」")
+            setTip("调好画面后，点下方「抓一帧」")
         }
     }
 
@@ -241,23 +241,37 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         tiltAngle = 0
     }
 
-    /// 会话在跑时按模式增删照片输出（切过去预览会闪一下，但实时模式的视频格式不受牵连）
-    private func syncPhotoOutput() {
+    /// 换输出：实时只要视频流、抓帧只要照片。两路不能共存，否则拍照会被视频流抢带宽拖慢，
+    /// 所以按模式互斥挂载（切换时预览会闪一下，但拍照速度回到老版本水平）
+    private func syncOutputs() {
         guard session.isRunning else { return }
-        if !liveMode, !photoReady {
-            if session.canAddOutput(photoOutput) {
-                session.beginConfiguration()
-                session.addOutput(photoOutput)
-                session.commitConfiguration()
-                photoReady = true
-            } else {
-                setTip("这台设备不支持抓帧，只能实时识别")
-            }
-        } else if liveMode, photoReady {
-            session.beginConfiguration()
+        let addVideo = liveMode && !videoReady
+        let addPhoto = !liveMode && !photoReady
+        let dropVideo = !liveMode && videoReady
+        let dropPhoto = liveMode && photoReady
+        guard addVideo || addPhoto || dropVideo || dropPhoto else { return }
+
+        session.beginConfiguration()
+        if addVideo, session.canAddOutput(videoOutput) {
+            session.addOutput(videoOutput)
+            videoReady = true
+        }
+        if addPhoto, session.canAddOutput(photoOutput) {
+            session.addOutput(photoOutput)
+            photoReady = true
+        }
+        if dropVideo {
+            session.removeOutput(videoOutput)
+            videoReady = false
+        }
+        if dropPhoto {
             session.removeOutput(photoOutput)
-            session.commitConfiguration()
             photoReady = false
+        }
+        session.commitConfiguration()
+
+        if let conn = videoOutput.connection(with: .video), conn.isVideoOrientationSupported {
+            conn.videoOrientation = .portrait
         }
     }
 
@@ -270,7 +284,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     @objc private func tapShot() {
         guard !done, !busy else { return }
         guard photoReady, session.isRunning else {
-            setTip("相机没准备好，切回「实时」再试")
+            setTip("抓帧还没就绪，稍等一下再点")
             return
         }
         busy = true
@@ -408,11 +422,16 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         videoOutput.alwaysDiscardsLateVideoFrames = true
         videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange]
         videoOutput.setSampleBufferDelegate(self, queue: videoQueue)
-        if session.canAddOutput(videoOutput) { session.addOutput(videoOutput) }
 
-        // 照片输出只在“抓帧”模式挂载：避免它拖低实时模式的视频格式，两个模式对比才公平
+        // 两路输出互斥：实时只要视频流、抓帧只要照片。同时挂会让 4K 视频流抢带宽，拍照变慢
+        videoReady = false
         photoReady = false
-        if !liveMode, session.canAddOutput(photoOutput) {
+        if liveMode {
+            if session.canAddOutput(videoOutput) {
+                session.addOutput(videoOutput)
+                videoReady = true
+            }
+        } else if session.canAddOutput(photoOutput) {
             session.addOutput(photoOutput)
             photoReady = true
         }
@@ -450,6 +469,12 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
 
         DispatchQueue.global(qos: .userInitiated).async {
             self.session.startRunning()
+            // 相机起来后按真实挂载结果刷新一次提示，避免一进页面就误报“不支持抓帧”
+            DispatchQueue.main.async {
+                if !self.done {
+                    self.applyModeUI()
+                }
+            }
         }
     }
 
