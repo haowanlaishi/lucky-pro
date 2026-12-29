@@ -160,6 +160,30 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .qpr-c.dup{color:#c1121f}
 .qpr-c.bad{color:var(--text-light);font-weight:normal}
 .qip-foot{margin-top:8px;font-size:11.5px;color:var(--text-light);line-height:1.5;flex-shrink:0}
+/* ===== 6.17：扫码结果面板（观感沿用上面 qip 那套，互不影响） ===== */
+.scn-mask{position:fixed;inset:0;background:rgba(0,0,0,.3);z-index:999;display:none}
+.scn-mask.show{display:block}
+.scn-panel{position:fixed;left:0;right:0;bottom:0;z-index:1000;background:var(--bg-card);border-radius:16px 16px 0 0;box-shadow:0 -8px 28px rgba(0,0,0,.22);transform:translateY(105%);transition:transform .22s cubic-bezier(.25,.8,.25,1);display:flex;flex-direction:column;max-height:74vh;padding:14px 14px calc(14px + env(safe-area-inset-bottom)) 14px;box-sizing:border-box}
+.scn-panel.show{transform:translateY(0)}
+.scn-hd{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:bold;color:var(--text-main);padding-bottom:10px;flex-shrink:0}
+.scn-hd i{font-style:normal;font-size:11px;font-weight:normal;color:var(--text-light);font-family:inherit}
+.scn-x{margin-left:auto;font-size:12px;font-weight:bold;color:var(--text-sub);padding:4px 8px;border-radius:8px;cursor:pointer;-webkit-user-select:none;user-select:none}
+.scn-list{margin-top:2px;overflow-y:auto;min-height:0;flex:1;-webkit-overflow-scrolling:touch}
+.scn-row{display:flex;align-items:center;gap:9px;padding:8px 2px;border-bottom:1px dashed var(--border);font-size:12.5px;box-sizing:border-box}
+.scn-row:last-child{border-bottom:none}
+.scn-row.off{opacity:.55}
+.scn-row input[type=checkbox]{width:16px;height:16px;margin:0;flex-shrink:0;accent-color:#2a9d8f}
+.scn-num{font-family:ui-monospace,Menlo,monospace;white-space:nowrap;color:var(--text-main);overflow:hidden;text-overflow:ellipsis}
+.scn-tag{margin-left:auto;text-align:right;white-space:nowrap;font-weight:bold;font-size:11px;flex-shrink:0}
+.scn-tag.ok{color:#2a9d8f}
+.scn-tag.dup{color:#c1121f}
+.scn-tag.hist{color:#d97706}
+.scn-tag.bad{color:var(--text-light);font-weight:normal}
+.scn-acts{display:flex;gap:8px;margin-top:10px;flex-shrink:0;align-items:center}
+.scn-btn{background:transparent;color:var(--text-sub);font-size:12.5px;font-weight:bold;padding:6px 12px;border-radius:99px;border:1px solid var(--border);cursor:pointer;-webkit-user-select:none;user-select:none}
+.scn-go{margin-left:auto;background:#2a9d8f;color:#fff;font-size:13px;font-weight:bold;padding:7px 18px;border-radius:99px;cursor:pointer;-webkit-user-select:none;user-select:none}
+.scn-go.off{opacity:.45}
+.scn-foot{margin-top:8px;font-size:11.5px;color:var(--text-light);line-height:1.5;flex-shrink:0}
 .ta{color:#d4a037;font-size:12px;font-weight:bold;background:#fffaf0;padding:2px 10px;border-radius:12px;border:1px solid #f6e0b5;white-space:nowrap;margin-left:auto}
 .ta span{font-size:13px;font-weight:900}
 .cp{display:none;align-items:center;background:transparent;border:none;padding:2px 4px;font-size:13px;font-weight:bold;color:var(--gold);cursor:pointer;transition:all .2s;flex-shrink:0;white-space:nowrap}
@@ -393,7 +417,7 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .btn.bs{background:linear-gradient(135deg,#f4a261,#e76f51);color:#fff;box-shadow:0 6px 15px rgba(231,111,81,0.4);}
 .btn:active{transform:scale(0.95);}
 .et{text-align:center;color:var(--text-light);font-size:13px;padding:15px 0}
-.toast{position:fixed;bottom:100px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.8);color:#fff;padding:10px 20px;border-radius:20px;font-size:13px;opacity:0;transition:opacity .3s;pointer-events:none;z-index:100}
+.toast{position:fixed;bottom:100px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.8);color:#fff;padding:10px 20px;border-radius:20px;font-size:13px;opacity:0;transition:opacity .3s;pointer-events:none;z-index:1250}
 @keyframes jelly-pop { 0% { transform: scale(1); } 40% { transform: scale(1.15); } 70% { transform: scale(0.95); } 100% { transform: scale(1); } }
 .nb.pop-anim { animation: jelly-pop 0.3s ease-in-out !important; }
 .btn.br.pressing { transform: scale(0.95); background: rgba(245,230,200,0.9); border-color: #f9c74f; }
@@ -626,6 +650,19 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
   <div class="qip-acts"><div class="qip-go" id="qipGo">查重</div><div class="qip-clear" id="qipClear">清空</div></div>
   <div class="qip-res" id="qipRes"></div>
   <div class="qip-foot" id="qipFoot"></div>
+</div>
+<!-- 6.17：扫码结果（识别多注 → 逐行勾选 → 写入记录） -->
+<div class="scn-mask" id="scnMask"></div>
+<div class="scn-panel" id="scnPanel">
+  <div class="scn-hd">扫码结果<i id="scnSub"></i><span class="scn-x" id="scnX">关闭</span></div>
+  <div class="scn-list" id="scnList"></div>
+  <div class="scn-acts">
+    <div class="scn-btn" id="scnAll">全选</div>
+    <div class="scn-btn" id="scnNone">全不选</div>
+    <div class="scn-btn" id="scnMore">显示全部</div>
+    <div class="scn-go" id="scnGo">写入记录</div>
+  </div>
+  <div class="scn-foot" id="scnFoot"></div>
 </div>
 <!-- 👇 在这里插入画廊的 HTML 👇 -->
 <!-- 全屏画廊层 -->
@@ -3928,7 +3965,8 @@ function scanPlugin(){
 function hmDiagnoseScan(){
   const c=window.Capacitor;
   const keys=(c && c.Plugins) ? Object.keys(c.Plugins).join(',') : '';
-  toast('未检测到扫描插件｜keys: '+(keys||'(空)'));
+  try{ console.warn('[LuckyScan] 未检测到扫描插件｜Capacitor.Plugins keys:', keys||'(空)'); }catch(e){}
+  toast('未检测到扫描插件');
 }
 function scanAndFill(){
   const P=scanPlugin();
@@ -3936,19 +3974,225 @@ function scanAndFill(){
   hmHide();
   P.startScan().then(r=>{
     const raw=(r&&r.lines)||[];
-    const lines=raw.map(x=>String(x||'').trim()).filter(x=>((x.match(/\d/g)||[]).length>=6));
-    if(!lines.length){ toast('没读到号码行，换个角度再试'); return; }
-    qipOpen();
-    setTimeout(()=>{
-      const ta=$('qipTa');
-      if(ta) ta.value=lines.join('\n');
-      setTimeout(()=>{ try{ qipRun(); }catch(e){} }, 80);
-    }, 260);
+    const lines=raw.map(x=>String(x||'').trim()).filter(Boolean);
+    if(!lines.length){ toast('没读到内容，换个角度再试'); return; }
+    scnRun(lines);
   }).catch(e=>{
     const msg=String((e&&(e.message||e.error||e))||'');
     if(msg.indexOf('取消')<0) toast(msg||'扫描失败');
   });
 }
+/* ===== 6.17：扫码结果面板（逐行勾选 → 写入记录） =====
+   口径：噪声行默认隐藏；历史重号默认勾上只标注；已在记录中的行可勾但默认不勾；同批重复按新增；每条一注。 */
+const scnState={type:'ssq', rows:[], showAll:false};
+const scnEsc=t=>String(t).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+function scnPad(n){ return String(n).padStart(2,'0'); }
+// 数字串按「1 位或 2 位」切成 n 个号码；多解或无数解都返回 null（宁可判未识别，不猜）
+function scnCutN(digits, n, min, max){
+  const sols=[];
+  (function walk(i, acc){
+    if(sols.length>1) return;
+    if(acc.length===n){ if(i===digits.length) sols.push(acc.slice()); return; }
+    if(i>=digits.length) return;
+    for(let len=2; len>=1; len--){
+      if(i+len>digits.length) break;
+      const p=digits.substr(i,len), v=+p;
+      if(v<min || v>max) continue;
+      acc.push(v); walk(i+len, acc); acc.pop();
+    }
+  })(0, []);
+  return sols.length===1 ? sols[0] : null;
+}
+// 一行文本 → {ok,nums,bets,multi,note}；空格漏掉时靠「整两位切 / 唯一解回溯」兜住
+function scnParse(line, type){
+  const cfg=LOT[type], fg=cfg.groups[0], bg=cfg.groups[1];
+  let s=String(line||'');
+  s=s.replace(/[\uFF10-\uFF19]/g, c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0));
+  s=s.replace(/＋/g,'+').replace(/[，、,；;：:\|｜=＝]/g,' ');
+  s=s.replace(/复式\s*\d+\s*\+\s*\d+/g,' ');
+  s=s.replace(/(双色球|大乐透|七星彩|单式|复式|追加|号码)/g,' ');
+  if(type==='qxc'){
+    const d=(s.replace(/\D/g,'')).split('').map(Number);
+    if(d.length!==fg.count+bg.count) return {ok:false, note:'位数不对（要 7 位）'};
+    return {ok:true, nums:{orange:d.slice(0,fg.count), blue:[d[fg.count]]}, bets:1, multi:false, note:''};
+  }
+  const toks=ss=>{
+    const out=[];
+    (String(ss).match(/\d+/g)||[]).forEach(t=>{
+      if(t.length<=2) out.push(Number(t));
+      else{
+        const two=(t.length%2===0) ? (t.match(/\d{2}/g)||[]).map(Number) : null;
+        if(two) out.push.apply(out, two); else out.push(-1);
+      }
+    });
+    return out;
+  };
+  const plus=s.split('+');
+  let front=null, back=null;
+  if(plus.length>1){
+    front=toks(plus[0]); back=toks(plus.slice(1).join(' '));
+    if(front.indexOf(-1)>=0) front=scnCutN((plus[0].match(/\d/g)||[]).join(''), fg.count, fg.min, fg.max);
+    if(back.indexOf(-1)>=0)  back=scnCutN((plus.slice(1).join(' ').match(/\d/g)||[]).join(''), bg.count, bg.min, bg.max);
+  }else{
+    const all=toks(s);
+    if(all.indexOf(-1)>=0){
+      const r=scnCutN((s.match(/\d/g)||[]).join(''), fg.count+bg.count, Math.min(fg.min,bg.min), Math.max(fg.max,bg.max));
+      if(r){ front=r.slice(0,fg.count); back=r.slice(fg.count); }
+    }else{
+      front=all.slice(0, fg.count); back=all.slice(fg.count);
+    }
+  }
+  if(!front || !back) return {ok:false, note:'格式不符'};
+  if(front.length<fg.count || back.length<bg.count) return {ok:false, note:'数量不足（'+front.length+'+'+back.length+'）'};
+  if(front.length>fg.maxMulti || back.length>bg.maxMulti) return {ok:false, note:'号码过多'};
+  const inR=(a,g)=>a.every(n=>n>=g.min && n<=g.max);
+  if(!inR(front,fg) || !inR(back,bg)) return {ok:false, note:'号码超出范围'};
+  const dup=a=>new Set(a).size!==a.length;
+  if(dup(front) || dup(back)) return {ok:false, note:'有重复号'};
+  const multi=front.length>fg.count || back.length>bg.count;
+  const bets=multi ? comb(front.length,fg.count)*comb(back.length,bg.count) : 1;
+  front=front.slice().sort((a,b)=>a-b); back=back.slice().sort((a,b)=>a-b);
+  const nums={}; nums[fg.id]=front; nums[bg.id]=back;
+  return {ok:true, nums:nums, bets:bets, multi:multi, note:''};
+}
+// 票面信息：命中即归「噪声」，默认隐藏（只在解析失败后才判，所以不会误伤粘连号码）
+function scnNoise(line){
+  const t=String(line||'');
+  if(/[:：]/.test(t)) return true;
+  if(/20\d{2}\s*[-\/年.]/.test(t)) return true;
+  if(/\d{1,2}\s*[-\/]\s*\d{1,2}/.test(t)) return true;
+  if(/[年月日]/.test(t)) return true;
+  if(/第\s*\d+\s*期/.test(t)) return true;
+  if(/\d{8,}/.test(t)) return true;
+  if(/(元|金额|合计|店|编号|流水|截止|开奖|销售|密码|终端|票号|地址|电话)/.test(t)) return true;
+  return false;
+}
+function scnText(row){
+  const cfg=LOT[scnState.type], fg=cfg.groups[0], bg=cfg.groups[1];
+  const f=(row.nums[fg.id]||[]).map(scnPad).join(' ');
+  const b=(row.nums[bg.id]||[]).map(scnPad).join(' ');
+  return f+' + '+b;
+}
+// 记录（含收藏）里是否已有完全相同的号码
+function scnInRecords(type, nums){
+  const g=LOT[type].groups, kf=g[0].id, kb=g[1].id;
+  const key=(kf+'='+(nums[kf]||[]).join(',')+'|'+kb+'='+(nums[kb]||[]).join(','));
+  const hit=arr=>Array.isArray(arr) && arr.some(it=>it.type===type &&
+    (kf+'='+(it.numbers[kf]||[]).join(',')+'|'+kb+'='+(it.numbers[kb]||[]).join(','))===key);
+  return hit(state.list) || hit(state.starList);
+}
+function scnRun(lines){
+  scnState.type=state.type;
+  scnState.showAll=false;
+  const more=$('scnMore'); if(more) more.textContent='显示全部';
+  scnState.rows=[];
+  const seen={};
+  hcLoad().catch(()=>{});
+  const gk=LOT[scnState.type].groups;
+  lines.forEach(line=>{
+    const p=scnParse(line, scnState.type);
+    const row={raw:line, text:line, ok:false, noise:false, checked:false, selectable:false, tag:'', cls:'bad', nums:null, bets:0, multi:false};
+    if(p.ok){
+      row.ok=true; row.nums=p.nums; row.bets=p.bets; row.multi=p.multi; row.text=scnText(row);
+      const k=gk[0].id+'='+(p.nums[gk[0].id]||[]).join(',')+'|'+gk[1].id+'='+(p.nums[gk[1].id]||[]).join(',');
+      if(scnInRecords(scnState.type, p.nums)){
+        row.tag='已在记录中'; row.cls='bad'; row.selectable=true;
+      }else{
+        let hit=null;
+        try{ if(!p.multi) hit=hcLookup({type:scnState.type, mode:'single', numbers:p.nums}); }catch(e){}
+        if(hit){
+          row.tag='历史'+(hit.lv===1?'一等':'二等')+'重号 第'+hit.issue+'期'; row.cls='hist'; row.checked=true;
+        }else{
+          row.tag=p.multi ? ('复式 '+p.bets+' 注') : '新增'; row.cls='ok'; row.checked=true;
+        }
+        row.selectable=true;
+      }
+      seen[k]=1;
+    }else if(scnNoise(line)){
+      row.noise=true; row.tag='票面信息'; row.cls='bad';
+    }else{
+      row.tag=p.note||'未识别'; row.cls='bad';
+    }
+    scnState.rows.push(row);
+  });
+  scnRender();
+  $('scnPanel').classList.add('show');
+  $('scnMask').classList.add('show');
+}
+function scnRender(){
+  const list=$('scnList'), foot=$('scnFoot'), go=$('scnGo'), sub=$('scnSub');
+  if(!list) return;
+  const hidden=scnState.rows.filter(r=>r.noise && !scnState.showAll).length;
+  const shown=scnState.rows.filter(r=>!(r.noise && !scnState.showAll));
+  if(sub) sub.textContent=LOT[scnState.type].name+' · '+scnState.rows.length+' 行';
+  list.innerHTML=shown.map(r=>{
+    const i=scnState.rows.indexOf(r);
+    return '<label class="scn-row'+(r.selectable?'':' off')+'">'
+      +'<input type="checkbox" data-i="'+i+'"'+(r.checked?' checked':'')+(r.selectable?'':' disabled')+'>'
+      +'<span class="scn-num">'+scnEsc(r.text)+'</span>'
+      +'<span class="scn-tag '+r.cls+'">'+scnEsc(r.tag)+'</span></label>';
+  }).join('') || '<div class="scn-row off"><span class="scn-num">没读到内容</span></div>';
+  const sel=scnState.rows.filter(r=>r.checked && r.selectable);
+  const bets=sel.reduce((s,r)=>s+r.bets,0);
+  const price=calcPrice(scnState.type, bets, currentAppend());
+  if(go){
+    go.classList.toggle('off', !sel.length);
+    go.textContent=sel.length ? ('写入记录 · '+bets+' 注 / '+price+' 元') : '写入记录';
+  }
+  if(foot){
+    foot.textContent='共 '+scnState.rows.length+' 行'
+      +(hidden?('　｜　已隐藏 '+hidden+' 行票面信息'):'')
+      +(sel.length?'':'　｜　勾选后写入');
+  }
+}
+function scnSummary(){ scnRender(); }
+function scnClose(){
+  const p=$('scnPanel'), m=$('scnMask');
+  if(p) p.classList.remove('show');
+  if(m) m.classList.remove('show');
+}
+function scnWrite(){
+  const rows=scnState.rows.filter(r=>r.checked && r.selectable);
+  if(!rows.length){ toast('没有勾选要写入的号码'); return; }
+  let total=0; rows.forEach(r=>{ total+=r.bets; });
+  if(total>MAX_BETS){ toast('单票最多 '+MAX_BETS+' 注，请减少勾选'); return; }
+  const isAppend=currentAppend();
+  const price=calcPrice(scnState.type, total, isAppend);
+  if(price>MAX_AMOUNT){ toast('单票金额上限 '+MAX_AMOUNT+' 元，请减少勾选'); return; }
+  rows.forEach(r=>{
+    state.list.push({
+      id:newId(), type:scnState.type, mode:(r.multi?'multi':'single'),
+      numbers:JSON.parse(JSON.stringify(r.nums)), betCount:r.bets,
+      isAppend:isAppend, isLucky:false
+    });
+    r.checked=false; r.selectable=false; r.tag='已在记录中'; r.cls='bad';
+  });
+  save(); renderList(); updateBadge();
+  toast('已写入 '+rows.length+' 注 / '+price+' 元'+(isAppend?'（追加）':''));
+  scnRender();
+}
+(function bindScn(){
+  const m=$('scnMask'), x=$('scnX'), list=$('scnList');
+  if(m) m.addEventListener('click', scnClose);
+  if(x) x.addEventListener('click', scnClose);
+  if(list) list.addEventListener('change', e=>{
+    const t=e.target;
+    if(!t || t.type!=='checkbox') return;
+    const r=scnState.rows[+t.dataset.i];
+    if(!r || !r.selectable){ t.checked=false; return; }
+    r.checked=t.checked;
+    scnSummary();
+  });
+  const all=$('scnAll'), none=$('scnNone'), more=$('scnMore'), go=$('scnGo');
+  if(all) all.addEventListener('click', ()=>{ scnState.rows.forEach(r=>{ if(r.selectable) r.checked=true; }); scnRender(); });
+  if(none) none.addEventListener('click', ()=>{ scnState.rows.forEach(r=>{ r.checked=false; }); scnRender(); });
+  if(more) more.addEventListener('click', ()=>{
+    scnState.showAll=!scnState.showAll;
+    more.textContent=scnState.showAll?'只看号码':'显示全部';
+    scnRender();
+  });
+  if(go) go.addEventListener('click', scnWrite);
+})();
 (function bindHm(){
   const m=$('hm'), rec=$('hmRec'), inp=$('hmInput'), ht=$('ht');
   if(!m) return;
@@ -3965,10 +4209,13 @@ function scanAndFill(){
     hmHide();
     qipOpen();
   });
-  // 6.15：扫描号码（6.16 改为先显示，拿不到插件时点一下会打出诊断信息）
+  // 6.17：只有真装了 LuckyScan 原生插件才露出这颗胶囊；bridge 可能晚于脚本就绪，补两次检查
   const scan=$('hmScan');
   if(scan){
-    scan.style.display='';
+    const showScan=()=>{ try{ if(scanPlugin()) scan.style.display=''; }catch(e){} };
+    showScan();
+    setTimeout(showScan, 300);
+    document.addEventListener('DOMContentLoaded', showScan);
     scan.addEventListener('click', e=>{
       e.stopPropagation();
       if(!scanPlugin()){ hmDiagnoseScan(); return; }
