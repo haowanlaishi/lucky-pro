@@ -99,8 +99,6 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     private let maxScanTime: CFTimeInterval = 6.0
     /// 引导框换算出的 Vision 归一化识别区域（原点左下），由主线程算、取帧线程读
     private var roiRect: CGRect?
-    /// 抓帧用：比实时更宽的外扩，宁可多读一点也别漏行
-    private var photoRoiRect: CGRect?
     private var cameraDevice: AVCaptureDevice?
     /// 当前采集格式是不是实时用的 4K（nil = 还没配过）
     private var formatIsLive: Bool?
@@ -394,7 +392,6 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         scanLayer.frame = CGRect(x: hole.minX + 6, y: hole.minY + 8, width: hole.width - 12, height: 3)
         ensureScanAnimation()
         roiRect = computeROI(expand: 0.06)
-        photoRoiRect = computeROI(expand: 0.15)
     }
 
     /// 把引导框（每边外扩 expand）换算成 Vision 的归一化识别区域。
@@ -663,10 +660,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
         guard (try? handler.perform([req])) != nil,
               let o = (req.results as? [VNRectangleObservation])?.first else { return nil }
-        let dx = o.topRight.x - o.topLeft.x
-        let dy = o.topRight.y - o.topLeft.y
-        guard abs(dx) > 0.0001 else { return nil }
-        return atan2(dy, dx)
+        return tiltFromCorners(o)
     }
 
     /// 归一化矩形（Vision 原点左下）跟着图像一起旋转后，求新尺寸下的包围盒
@@ -838,39 +832,43 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         }
     }
 
-    /// 抓帧模式：一张照片只识别一次，命中完整号码就收工（不做多帧累积）。
-    /// 先按引导框（外扩 15%）裁着识别，一行号码都没读到时自动退回整张再识别一次。
-    private func recognizePhoto(_ cgImage: CGImage, orientation: CGImagePropertyOrientation, useROI: Bool = true) {
+    /// 抓帧模式：整张 12MP 照片识别（框外也算），命中完整号码就收工（不做多帧累积）。
+    /// 先把 EXIF 方向烘进像素（oriented），之后找票边、转正、识别全在“眼睛看到”的坐标系里，只有一套数字。
+    /// 超过 3° 才转正；找不到票边就不转，原图直接识别。
+    private func recognizePhoto(_ cgImage: CGImage, orientation: CGImagePropertyOrientation) {
         busy = true
-        setTip(useROI ? "正在识别…" : "改用整张再识别…")
-        let request = VNRecognizeTextRequest { [weak self] req, err in
+        setTip("正在识别…")
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
-            DispatchQueue.main.async {
-                self.busy = false
-                guard !self.done else { return }
-                let lines = self.mergeVisualLines(req.results as? [VNRecognizedTextObservation])
-                let strong = lines.filter { $0.filter { $0.isNumber }.count >= 6 }
-                if err != nil || strong.isEmpty {
-                    if useROI {
-                        self.recognizePhoto(cgImage, orientation: orientation, useROI: false)
-                    } else {
-                        self.setTip("没读到完整号码，把票放正、让号码占满框，再点「抓一帧」")
-                    }
-                    return
-                }
-                self.succeed(with: lines)
+            var image = CIImage(cgImage: cgImage)
+                .oriented(forExifOrientation: Int32(orientation.rawValue))
+
+            if let ang = self.photoTilt(image), abs(ang) > 0.052 {
+                let rotated = image.transformed(by: CGAffineTransform(rotationAngle: -ang))
+                image = rotated.transformed(by: CGAffineTransform(translationX: -rotated.extent.minX,
+                                                                  y: -rotated.extent.minY))
             }
-        }
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = false
-        request.recognitionLanguages = ["zh-Hans", "en-US"]
-        request.minimumTextHeight = 0.008
-        // 设备坐标与输出分辨率无关，12MP 照片和 4K 视频帧用同一套框换算
-        if useROI, let roi = photoRoiRect {
-            request.regionOfInterest = roi
-        }
-        let handler = VNImageRequestHandler(cgImage: cgImage, orientation: orientation, options: [:])
-        DispatchQueue.global(qos: .userInitiated).async {
+
+            let request = VNRecognizeTextRequest { req, err in
+                DispatchQueue.main.async {
+                    self.busy = false
+                    guard !self.done else { return }
+                    let lines = self.mergeVisualLines(req.results as? [VNRecognizedTextObservation])
+                    let strong = lines.filter { $0.filter { $0.isNumber }.count >= 6 }
+                    if err != nil || strong.isEmpty {
+                        self.setTip("没读到完整号码，把票放正、让号码占满框，再点「抓一帧」")
+                        return
+                    }
+                    self.succeed(with: lines)
+                }
+            }
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = false
+            request.recognitionLanguages = ["zh-Hans", "en-US"]
+            request.minimumTextHeight = 0.008
+
+            let handler = VNImageRequestHandler(ciImage: image, orientation: .up, options: [:])
             do {
                 try handler.perform([request])
             } catch {
@@ -880,6 +878,47 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
                 }
             }
         }
+    }
+
+    /// 照片上的票面倾斜：找票面四边形后用共用算法算角度；找不到票边就返回 nil（不转正）
+    private func photoTilt(_ image: CIImage) -> CGFloat? {
+        let req = VNDetectRectanglesRequest()
+        req.maximumObservations = 1
+        req.minimumAspectRatio = 0.2
+        req.minimumSize = 0.2
+        req.minimumConfidence = 0.5
+        req.quadratureTolerance = 35
+        let handler = VNImageRequestHandler(ciImage: image, orientation: .up, options: [:])
+        guard (try? handler.perform([req])) != nil,
+              let o = (req.results as? [VNRectangleObservation])?.first else { return nil }
+        return tiltFromCorners(o)
+    }
+
+    /// 票面倾斜角：四条边取最长边，角度归到 ±45°。
+    /// 长短边互相垂直、相差 90°，对 90° 取模后两者一致，所以取哪条边都不影响结果；
+    /// 归到 ±45° 同时消掉“上边其实是侧边”的 90° 歧义。
+    private func tiltFromCorners(_ o: VNRectangleObservation) -> CGFloat? {
+        let pts = [o.topLeft, o.topRight, o.bottomRight, o.bottomLeft]
+        var bestLen: CGFloat = 0
+        var bestAngle: CGFloat = 0
+        for i in 0..<4 {
+            let a = pts[i], b = pts[(i + 1) % 4]
+            let dx = b.x - a.x, dy = b.y - a.y
+            let len = (dx * dx + dy * dy).squareRoot()
+            if len > bestLen {
+                bestLen = len
+                bestAngle = atan2(dy, dx)
+            }
+        }
+        guard bestLen > 0.0001 else { return nil }
+        var ang = bestAngle
+        let deg = ang * 180 / CGFloat.pi
+        if deg > 45 {
+            ang -= CGFloat.pi / 2
+        } else if deg < -45 {
+            ang += CGFloat.pi / 2
+        }
+        return ang
     }
 
     /// 实时、抓帧两条路径共用的收工动作
