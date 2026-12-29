@@ -801,6 +801,12 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         mergeVisualLinesDetailed(obs).map { $0.text }
     }
 
+    /// 判“读到完整号码”的门槛：至少一行含 ≥6 位数字
+    private func hasStrongLine(_ lines: [String]) -> Bool {
+        for l in lines where l.filter({ $0.isNumber }).count >= 6 { return true }
+        return false
+    }
+
     // MARK: - 抓帧（照片）路径
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
@@ -866,26 +872,18 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
                         return
                     }
                     let obs = req.results as? [VNRecognizedTextObservation] ?? []
-                    func strong(_ ls: [String]) -> Bool {
-                        ls.contains { $0.filter { $0.isNumber }.count >= 6 }
-                    }
-                    let inside: [VNRecognizedTextObservation]
-                    if let b = box {
-                        inside = obs.filter {
-                            b.contains(CGPoint(x: $0.boundingBox.midX, y: $0.boundingBox.midY))
-                        }
-                    } else {
-                        inside = obs
-                    }
+                    let inside: [VNRecognizedTextObservation] = box.map { b in
+                        obs.filter { b.contains(CGPoint(x: $0.boundingBox.midX, y: $0.boundingBox.midY)) }
+                    } ?? obs
                     var lines = self.mergeVisualLines(inside)
-                    if strong(lines) {
+                    if self.hasStrongLine(lines) {
                         self.succeed(with: lines)
                         return
                     }
                     // 兜底：框内没读到完整号码，退整张再判一次
                     if inside.count != obs.count {
                         lines = self.mergeVisualLines(obs)
-                        if strong(lines) {
+                        if self.hasStrongLine(lines) {
                             self.succeed(with: lines)
                             return
                         }
