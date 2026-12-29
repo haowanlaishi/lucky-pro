@@ -3919,7 +3919,16 @@ function hmHide(){
    流程：原生取景框抓一帧 → Vision 识别 → 只留含 6 个以上数字的行 → 填进输入查重层并自动跑一遍 */
 function scanPlugin(){
   const c=window.Capacitor;
-  return (c && c.Plugins && c.Plugins.LuckyScan) ? c.Plugins.LuckyScan : null;
+  const p=(c && c.Plugins) ? c.Plugins : null;
+  if(!p) return null;
+  // 6.16：Capacitor 各版本挂在 Plugins 上的键可能是 jsName 或 identifier，两个都认
+  return p.LuckyScan || p.LuckyScanPlugin || null;
+}
+/* 6.16：拿不到插件时点一下「扫描号码」，把 Capacitor 实际挂上的键打出来，便于定位 */
+function hmDiagnoseScan(){
+  const c=window.Capacitor;
+  const keys=(c && c.Plugins) ? Object.keys(c.Plugins).join(',') : '';
+  toast('未检测到扫描插件｜keys: '+(keys||'(空)'));
 }
 function scanAndFill(){
   const P=scanPlugin();
@@ -3956,11 +3965,15 @@ function scanAndFill(){
     hmHide();
     qipOpen();
   });
-  // 6.15：扫描号码（只有装了 LuckyScan 原生插件才显示这项）
+  // 6.15：扫描号码（6.16 改为先显示，拿不到插件时点一下会打出诊断信息）
   const scan=$('hmScan');
-  if(scan && scanPlugin()){
+  if(scan){
     scan.style.display='';
-    scan.addEventListener('click', e=>{ e.stopPropagation(); scanAndFill(); });
+    scan.addEventListener('click', e=>{
+      e.stopPropagation();
+      if(!scanPlugin()){ hmDiagnoseScan(); return; }
+      scanAndFill();
+    });
   }
   // 点空白收起（点标题栏本身交给双击判定，这里不收）
   document.addEventListener('click', e=>{
