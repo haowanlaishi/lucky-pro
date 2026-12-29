@@ -2,7 +2,6 @@
   "name": "lucky-scan",
   "version": "1.0.0",
   "description": "Lucky 票面号码扫描（Capacitor 8 iOS 本地插件包）",
-  "main": "index.js",
   "capacitor": {
     "ios": {
       "src": "ios"
@@ -16,6 +15,5 @@
     "capacitor",
     "plugin",
     "ios"
-  ],
-  "license": "ISC"
+  ]
 }
