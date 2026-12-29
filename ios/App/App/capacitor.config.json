@@ -3,12 +3,17 @@
 	"appName": "lucky",
 	"webDir": "www",
 	"ios": {
-		"contentInset": "always"
+		"contentInset": "never",
+		"backgroundColor": "#f4f6f9"
 	},
 	"plugins": {
-		"Haptics": {}
+		"Haptics": {},
+		"CapacitorHttp": {
+			"enabled": true
+		}
 	},
 	"packageClassList": [
-		"HapticsPlugin"
+		"HapticsPlugin",
+		"LuckyScanPlugin"
 	]
 }
