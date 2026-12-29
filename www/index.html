@@ -4675,8 +4675,9 @@ const galTrack = document.getElementById('gallery-track');
 
 // ===== 6.1：画廊改为动态生成 + 按需加载 =====
 // 原先 101 个 <img> 全写死在 HTML 里，页面一打开就全部请求、解码，iOS WebView 很容易内存吃满被杀
-const GALLERY_COUNT = 99;      // images/1.webp ~ images/99.webp
+const GALLERY_COUNT = 31;      // images/1.webp ~ images/31.webp
 const GALLERY_WINDOW = 3;      // 当前图前后各预载几格
+const GALLERY_IMG_VERSION = 3;   // 换图时 +1：既清掉旧记忆索引，也绕过 WebView 对同名图的缓存
 let galImgs = [];
 let galWindowCenter = -1;
 (function buildGallery(){
@@ -4700,7 +4701,7 @@ function galSrcAt(k){
   if(k === 0) n = GALLERY_COUNT;
   else if(k === total - 1) n = 1;
   else n = k;
-  return 'images/' + n + '.webp';
+  return 'images/' + n + '.webp?v=' + GALLERY_IMG_VERSION;
 }
 // 只保留 center 前后 GALLERY_WINDOW 格的 src，其余清空以释放内存
 function syncGalleryWindow(center){
@@ -4720,8 +4721,6 @@ function syncGalleryWindow(center){
   }
 }
 
-// 画廊图片版本：增/删图片时把数字+1，自动清除旧记忆索引【可选】
-const GALLERY_IMG_VERSION = 2;
 let galleryLastIndex = 0;
 try{
   const localVer = parseInt(localStorage.getItem('galleryImgVer')||'0',10);
