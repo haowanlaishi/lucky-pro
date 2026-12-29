@@ -1678,6 +1678,23 @@ function hcLookup(item){
   }
   return null;
 }
+/* 6.30：复式一行展开成若干单注，统计命中历史的注数（扫描面板、输入查重共用）
+   bets 上限由调用方先判（≤2000），这里只负责展开与计数 */
+function hcMultiHitCount(type, nums){
+  const h=HIST&&HIST[type];
+  if(!h) return {ok:false, h1:0, h2:0, bets:0};
+  const {fronts,backs}=hcItemBets({type:type, mode:'multi', numbers:nums});
+  let h1=0, h2=0;
+  for(const f of fronts){
+    for(const b of backs){
+      if(h.first.has(hcKeyAll(f,b))){ h1++; continue; }
+      for(let i=0;i<b.length;i++){
+        if(h.second.has(hcKeySkip(f,b,i))){ h2++; break; }
+      }
+    }
+  }
+  return {ok:true, h1:h1, h2:h2, bets:fronts.length*backs.length};
+}
 function doDupCheck(extraNote){
   const src=(state.view==='star') ? state.starList : state.list;
   const list=src.filter(i=>i.type===state.type && i.mode===state.mode);
@@ -3906,8 +3923,8 @@ btnConfirm.onclick = () => {
 };
 cp.onclick=copyRecords;
 // 6.8：双击页头标题＝查重开关（只认标题左/中 70%，右侧留给核对，避免误触）
-// 6.13：改成「连击结算」——2 击开/关查重，3 击弹「输入查重」入口。
-//        代价：双击开查重的角标会比原来晚 300ms 出现（第三击若在 300ms 内到，按三击算）。
+// 6.14：改为双击弹「记录查重/输入查重/扫描号码」菜单（单式）。
+// 6.30：复式也改成同一套菜单，不再「双击直接开关查重」——否则复式下没有扫描/输入查重入口。
 (function bindHcEntry(){
   const el=$('ht');
   if(!el) return;
@@ -3920,7 +3937,6 @@ cp.onclick=copyRecords;
     const now=Date.now();
     if(now-lastT<=320 && Math.abs(e.clientX-lastX)<24 && Math.abs(e.clientY-lastY)<24){
       lastT=0; flash();
-      if(state.mode!=='single'){ hcToggle(); return; }  // 6.14：复式保持双击直接查重
       const m=$('hm');
       if(m && m.classList.contains('on')) hmHide(); else hmShow();
       return;
@@ -3940,8 +3956,7 @@ function hmRefresh(){
   b.classList.toggle('on', on);
 }
 function hmShow(){
-  if(state.mode!=='single') return;          // 6.14：菜单只在单式出现
-  const el=$('hm'); if(!el) return;
+  const el=$('hm'); if(!el) return;   // 6.30：单式、复式都弹这颗菜单
   hmRefresh();
   el.classList.remove('on'); void el.offsetWidth; el.classList.add('on');
   clearTimeout(hmTimer);
@@ -3984,7 +3999,7 @@ function scanAndFill(){
 }
 /* ===== 6.17：扫码结果面板（逐行勾选 → 写入记录） =====
    口径：噪声行默认隐藏；历史重号默认勾上只标注；已在记录中的行可勾但默认不勾；同批重复按新增；每条一注。 */
-const scnState={type:'ssq', rows:[], showAll:false};
+const scnState={type:'ssq', mode:'single', rows:[], showAll:false};
 const scnEsc=t=>String(t).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 function scnPad(n){ return String(n).padStart(2,'0'); }
 // 数字串按「1 位或 2 位」切成 n 个号码；多解或无数解都返回 null（宁可判未识别，不猜）
@@ -4004,13 +4019,42 @@ function scnCutN(digits, n, min, max){
   return sols.length===1 ? sols[0] : null;
 }
 // 一行文本 → {ok,nums,bets,multi,note}；空格漏掉时靠「整两位切 / 唯一解回溯」兜住
+// 6.29：进解析前先做票面清洗 —— 圈号编号、分区标签、倍投尾巴、横线当分隔、复式双括号
 function scnParse(line, type){
   const cfg=LOT[type], fg=cfg.groups[0], bg=cfg.groups[1];
   let s=String(line||'');
   s=s.replace(/[\uFF10-\uFF19]/g, c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0));
-  s=s.replace(/＋/g,'+').replace(/[，、,；;：:\|｜=＝]/g,' ');
+  s=s.replace(/＋/g,'+');
+
+  // 复式票面：先摘出两组【…】（也认 [..]），分别当前区/后区
+  let brF=null, brB=null;
+  const brs=[...s.matchAll(/[【\[]([^】\]]*)[】\]]/g)];
+  if(brs.length>=2){
+    brF=(brs[0][1].match(/\d/g)||[]).join('');
+    brB=(brs[1][1].match(/\d/g)||[]).join('');
+  }else if(brs.length===1){
+    brF=(brs[0][1].match(/\d/g)||[]).join('');
+  }
+  s=s.replace(/[【】\[\]]/g,' ');
+
+  s=s.replace(/[，、,；;：:\|｜=＝]/g,' ');
   s=s.replace(/复式\s*\d+\s*\+\s*\d+/g,' ');
   s=s.replace(/(双色球|大乐透|七星彩|单式|复式|追加|号码)/g,' ');
+  // 分区标签（只认两字词，不动单个红/蓝）
+  s=s.replace(/(红球区|蓝球区|红球|蓝球|红区|蓝区|前区|后区)/g,' ');
+  // 倍投尾巴
+  s=s.replace(/\d+\s*倍/g,' ');
+  s=s.replace(/[（(]\s*\d{1,2}\s*[)）]/g,' ');
+  s=s.replace(/[x×]\s*\d+/gi,' ');
+  // 行首编号：圈号 ①-⑳ / ㉑-㉟ / ㊱-㊿；以及 1.、1>、1)、A. 这类（必须带点或括号，否则会吃掉号码）
+  s=s.replace(/^[\s\u2460-\u24FF\u3251-\u325F\u32B1-\u32BF]+/,'');
+  s=s.replace(/^\d{1,2}[.．、>＞)）]\s*/,'');
+  s=s.replace(/^[A-Za-z][.．、>＞)）]\s*/,'');
+  // 没有 + 时，把第一个孤立的横线当分隔（双色球票面是 6 红 - 1 蓝）
+  if(!s.includes('+')){
+    s=s.replace(/(\s)[-—–]{1,4}(\s)/, '$1+$2');
+  }
+
   if(type==='qxc'){
     const d=(s.replace(/\D/g,'')).split('').map(Number);
     if(d.length!==fg.count+bg.count) return {ok:false, note:'位数不对（要 7 位）'};
@@ -4027,33 +4071,54 @@ function scnParse(line, type){
     });
     return out;
   };
-  const plus=s.split('+');
+  const inR=(a,g)=>a.every(n=>n>=g.min && n<=g.max);
+  const dup=a=>new Set(a).size!==a.length;
+
   let front=null, back=null;
-  if(plus.length>1){
-    front=toks(plus[0]); back=toks(plus.slice(1).join(' '));
-    if(front.indexOf(-1)>=0) front=scnCutN((plus[0].match(/\d/g)||[]).join(''), fg.count, fg.min, fg.max);
-    if(back.indexOf(-1)>=0)  back=scnCutN((plus.slice(1).join(' ').match(/\d/g)||[]).join(''), bg.count, bg.min, bg.max);
+  if(brF!==null){
+    // 复式：括号里就是前后区，偶数位直接两位切，奇数位用唯一解回溯
+    let f=toks(brF), b=brB?toks(brB):null;
+    if(f.indexOf(-1)>=0) f=scnCutN(brF, fg.count, fg.min, fg.max);
+    if(b && b.indexOf(-1)>=0) b=scnCutN(brB, bg.count, bg.min, bg.max);
+    if(f && b){ front=f; back=b; }
   }else{
-    const all=toks(s);
-    if(all.indexOf(-1)>=0){
-      const r=scnCutN((s.match(/\d/g)||[]).join(''), fg.count+bg.count, Math.min(fg.min,bg.min), Math.max(fg.max,bg.max));
-      if(r){ front=r.slice(0,fg.count); back=r.slice(fg.count); }
+    const plus=s.split('+');
+    if(plus.length>1){
+      front=toks(plus[0]); back=toks(plus.slice(1).join(' '));
+      if(front.indexOf(-1)>=0) front=scnCutN((plus[0].match(/\d/g)||[]).join(''), fg.count, fg.min, fg.max);
+      if(back.indexOf(-1)>=0)  back=scnCutN((plus.slice(1).join(' ').match(/\d/g)||[]).join(''), bg.count, bg.min, bg.max);
     }else{
-      front=all.slice(0, fg.count); back=all.slice(fg.count);
+      const all=toks(s);
+      if(all.indexOf(-1)>=0){
+        const r=scnCutN((s.match(/\d/g)||[]).join(''), fg.count+bg.count, Math.min(fg.min,bg.min), Math.max(fg.max,bg.max));
+        if(r){ front=r.slice(0,fg.count); back=r.slice(fg.count); }
+      }else{
+        front=all.slice(0, fg.count); back=all.slice(fg.count);
+      }
     }
   }
-  if(!front || !back) return {ok:false, note:'格式不符'};
-  if(front.length<fg.count || back.length<bg.count) return {ok:false, note:'数量不足（'+front.length+'+'+back.length+'）'};
-  if(front.length>fg.maxMulti || back.length>bg.maxMulti) return {ok:false, note:'号码过多'};
-  const inR=(a,g)=>a.every(n=>n>=g.min && n<=g.max);
-  if(!inR(front,fg) || !inR(back,bg)) return {ok:false, note:'号码超出范围'};
-  const dup=a=>new Set(a).size!==a.length;
-  if(dup(front) || dup(back)) return {ok:false, note:'有重复号'};
-  const multi=front.length>fg.count || back.length>bg.count;
-  const bets=multi ? comb(front.length,fg.count)*comb(back.length,bg.count) : 1;
-  front=front.slice().sort((a,b)=>a-b); back=back.slice().sort((a,b)=>a-b);
-  const nums={}; nums[fg.id]=front; nums[bg.id]=back;
-  return {ok:true, nums:nums, bets:bets, multi:multi, note:''};
+
+  // 校验 + 定注数；有重复号时返回 null，交给外面的「砍第一个号重试」
+  const finish=(fr, ba)=>{
+    if(!fr || !ba) return {ok:false, note:'格式不符'};
+    if(fr.length<fg.count || ba.length<bg.count) return {ok:false, note:'数量不足（'+fr.length+'+'+ba.length+'）'};
+    if(fr.length>fg.maxMulti || ba.length>bg.maxMulti) return {ok:false, note:'号码过多'};
+    if(!inR(fr,fg) || !inR(ba,bg)) return {ok:false, note:'号码超出范围'};
+    if(dup(fr) || dup(ba)) return null;
+    const multi=fr.length>fg.count || ba.length>bg.count;
+    const bets=multi ? comb(fr.length,fg.count)*comb(ba.length,bg.count) : 1;
+    const nums={}; nums[fg.id]=fr.slice().sort((a,b)=>a-b); nums[bg.id]=ba.slice().sort((a,b)=>a-b);
+    return {ok:true, nums:nums, bets:bets, multi:multi, note:''};
+  };
+
+  let res=finish(front, back);
+  if(res===null){
+    // 撞车重试：圈号/编号被读成号码导致第一个号重复时，去掉前区第一个号再试一次，只试一次
+    res=finish((front||[]).slice(1), back);
+    if(res && res.ok){ res.fixed=true; res.note='已按去重修正，请核对'; }
+  }
+  if(res===null) return {ok:false, note:'有重复号'};
+  return res;
 }
 // 票面信息：命中即归「噪声」，默认隐藏（只在解析失败后才判，所以不会误伤粘连号码）
 function scnNoise(line){
@@ -4083,6 +4148,7 @@ function scnInRecords(type, nums){
 }
 function scnRun(lines){
   scnState.type=state.type;
+  scnState.mode=state.mode;   // 6.30：面板严格跟随当前选号模式
   scnState.showAll=false;
   const more=$('scnMore'); if(more) more.textContent='显示全部';
   scnState.rows=[];
@@ -4092,18 +4158,36 @@ function scnRun(lines){
   lines.forEach(line=>{
     const p=scnParse(line, scnState.type);
     const row={raw:line, text:line, ok:false, noise:false, checked:false, selectable:false, tag:'', cls:'bad', nums:null, bets:0, multi:false};
+    // 6.30：严格分模式 —— 单式模式只收单注，复式模式只收复式注；不符的显示出来但禁勾
+    if(p.ok && p.multi!==(scnState.mode==='multi')){
+      row.nums=p.nums; row.bets=p.bets; row.text=scnText(row);
+      row.tag=p.multi ? ('复式'+p.bets+'注 · 单式模式不接收') : '单注 · 复式模式不接收';
+      row.cls='bad';
+      scnState.rows.push(row); return;
+    }
     if(p.ok){
       row.ok=true; row.nums=p.nums; row.bets=p.bets; row.multi=p.multi; row.text=scnText(row);
       const k=gk[0].id+'='+(p.nums[gk[0].id]||[]).join(',')+'|'+gk[1].id+'='+(p.nums[gk[1].id]||[]).join(',');
       if(scnInRecords(scnState.type, p.nums)){
         row.tag='已在记录中'; row.cls='bad'; row.selectable=true;
+      }else if(p.multi){
+        // 6.30：复式行也查历史 —— ≤2000 注才展开逐注比，超过只报注数免得卡
+        let mt=null;
+        if(p.bets<=2000){ try{ mt=hcMultiHitCount(scnState.type, p.nums); }catch(e){} }
+        const base='复式'+p.bets+'注';
+        const nHit=(mt && mt.ok) ? (mt.h1+mt.h2) : 0;
+        row.tag=nHit ? (base+' · 重'+nHit) : (p.fixed ? (base+' · 已修正核对') : base);
+        row.cls=nHit ? 'hist' : 'ok';
+        row.checked=true; row.selectable=true;
       }else{
         let hit=null;
-        try{ if(!p.multi) hit=hcLookup({type:scnState.type, mode:'single', numbers:p.nums}); }catch(e){}
+        try{ hit=hcLookup({type:scnState.type, mode:'single', numbers:p.nums}); }catch(e){}
         if(hit){
           row.tag='历史'+(hit.lv===1?'一等':'二等')+'重号 第'+hit.issue+'期'; row.cls='hist'; row.checked=true;
         }else{
-          row.tag=p.multi ? ('复式 '+p.bets+' 注') : '新增'; row.cls='ok'; row.checked=true;
+          const base='新增';
+          row.tag=p.fixed ? (base+' · 已修正核对') : base;
+          row.cls='ok'; row.checked=true;
         }
         row.selectable=true;
       }
@@ -4124,7 +4208,7 @@ function scnRender(){
   if(!list) return;
   const hidden=scnState.rows.filter(r=>r.noise && !scnState.showAll).length;
   const shown=scnState.rows.filter(r=>!(r.noise && !scnState.showAll));
-  if(sub) sub.textContent=LOT[scnState.type].name+' · '+scnState.rows.length+' 行';
+  if(sub) sub.textContent=LOT[scnState.type].name+' · '+(scnState.mode==='multi'?'复式':'单式')+' · '+scnState.rows.length+' 行';
   list.innerHTML=shown.map(r=>{
     const i=scnState.rows.indexOf(r);
     return '<label class="scn-row'+(r.selectable?'':' off')+'">'
@@ -4246,19 +4330,33 @@ function qipOpen(){
   const cfg=LOT[state.type], fg=cfg.groups[0], bg=cfg.groups[1];
   const exF=Array.from({length:fg.count},(_,i)=> state.type==='qxc' ? String(i) : pad2(i+1)).join(' ');
   const exB=Array.from({length:bg.count},(_,i)=> state.type==='qxc' ? String(i) : pad2(i+1)).join(' ');
+  /* 6.30：跟随选号模式 —— 复式模式给复式示例（前后区各多一个号），单式模式照旧 */
+  const wantMulti=(state.mode==='multi') && state.type!=='qxc';
   const ta=$('qipTa');
   /* 6.13：每次打开都是一张白纸（textarea / 结果 / 尾行全清），配一颗「清空」按钮换批再查 */
-  if(ta){ ta.value=''; ta.placeholder='每行一注，可以直接粘贴\n例：'+exF+' + '+exB; }
+  if(ta){
+    ta.value='';
+    if(wantMulti){
+      const mf=Math.min(fg.count+1, fg.maxMulti||fg.count), mb=Math.min(bg.count+1, bg.maxMulti||bg.count);
+      const exF2=Array.from({length:mf},(_,i)=>pad2(i+1)).join(' ');
+      const exB2=Array.from({length:mb},(_,i)=>pad2(i+1)).join(' ');
+      ta.placeholder='每行一注复式，前后区必须用 + 分开\n例：'+exF2+' + '+exB2;
+    }else{
+      ta.placeholder='每行一注，可以直接粘贴\n例：'+exF+' + '+exB;
+    }
+  }
   const res=$('qipRes'); if(res) res.innerHTML='';
   const foot=$('qipFoot'); if(foot) foot.textContent='';
-  const sub=$('qipSub'); if(sub) sub.textContent='只比本地历史';
+  const sub=$('qipSub'); if(sub) sub.textContent='只比本地历史 · '+(wantMulti?'复式':'单式');
   $('qipPanel').classList.add('show');
   $('qipMask').classList.add('show');
   setTimeout(()=>{ try{ ta.focus(); }catch(e){} }, 240);
 }
 /* 解析一行文本 → {ok, nums, note}；nums 的键跟 LOT 一致（双色球/大乐透 red+blue，七星彩 orange+blue） */
-function parseBetText(line, type){
+function parseBetText(line, type, mode){
   const cfg=LOT[type], fg=cfg.groups[0], bg=cfg.groups[1];
+  /* 6.30：跟随选号模式 —— 单式只收单注、复式只收复式注；复式输入必须带 + 分开前后区 */
+  const wantMulti = (mode==='multi') && type!=='qxc';
   let s=String(line||'');
   s=s.replace(/[\uFF10-\uFF19]/g, c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0));  // 全角数字
   s=s.replace(/＋/g,'+').replace(/[，、,；;：:\|｜]/g,' ');
@@ -4270,12 +4368,17 @@ function parseBetText(line, type){
   if(plus.length>1){ front=grab(plus[0]); back=grab(plus.slice(1).join(' ')); }
   else{
     const all=grab(s);
+    /* 6.30：复式要前后区分明，裸号码不分段时直接提示，别报成「号码超出范围」 */
+    if(wantMulti && all.length>fg.count) return {ok:false, note:'复式输入请用 + 分开前后区'};
     front=all.slice(0, fg.count);
     back=all.slice(fg.count);
   }
   const bad=m=>'格式不符：需要 '+fg.count+'+'+bg.count+(m?'（'+m+'）':'');
-  if(front.length!==fg.count) return {ok:false, note:bad('前区 '+front.length+' 个')};
-  if(back.length!==bg.count)  return {ok:false, note:bad('后区 '+back.length+' 个')};
+  const maxF=fg.maxMulti||fg.count, maxB=bg.maxMulti||bg.count;
+  if(front.length<fg.count) return {ok:false, note:bad('前区 '+front.length+' 个')};
+  if(back.length<bg.count)  return {ok:false, note:bad('后区 '+back.length+' 个')};
+  if(front.length>maxF) return {ok:false, note:'前区号码过多（上限 '+maxF+'）'};
+  if(back.length>maxB)  return {ok:false, note:'后区号码过多（上限 '+maxB+'）'};
   const inRange=(arr,g)=>arr.every(n=>n>=g.min && n<=g.max);
   if(!inRange(front,fg) || !inRange(back,bg)) return {ok:false, note:bad('号码超出范围')};
   if(type!=='qxc'){
@@ -4284,8 +4387,12 @@ function parseBetText(line, type){
     front=front.slice().sort((a,b)=>a-b);
     back=back.slice().sort((a,b)=>a-b);
   }
+  const multi = (front.length>fg.count) || (back.length>bg.count);
+  if(wantMulti && !multi) return {ok:false, note:'单注 · 复式模式不接收'};
+  if(!wantMulti && multi)  return {ok:false, note:'复式注 · 单式模式不接收'};
+  const bets = multi ? (comb(front.length,fg.count)*comb(back.length,bg.count)) : 1;
   const nums={}; nums[fg.id]=front.slice(); nums[bg.id]=back.slice();
-  return {ok:true, nums:nums, note:''};
+  return {ok:true, nums:nums, multi:multi, bets:bets, note:''};
 }
 function qipFmtNums(nums, type){
   const cfg=LOT[type], fg=cfg.groups[0], bg=cfg.groups[1];
@@ -4300,7 +4407,7 @@ async function qipRun(){
   const lines=String($('qipTa').value||'').split(/\r?\n/).map(t=>t.trim()).filter(Boolean);
   if(!lines.length){ res.innerHTML='<div class="qpr"><div class="qpr-n">先贴号码进来</div></div>'; if(foot) foot.textContent=''; return; }
   go.classList.add('busy');
-  const rows=lines.map(l=>{ const r=parseBetText(l, state.type); r.raw=l; return r; });
+  const rows=lines.map(l=>{ const r=parseBetText(l, state.type, state.mode); r.raw=l; return r; });
   let histOK=true;
   try{ await hcLoad(); }catch(e){ histOK=false; }
   const h=HIST&&HIST[state.type];
@@ -4311,6 +4418,16 @@ async function qipRun(){
     if(r.ok){
       show=qipFmtNums(r.nums, state.type);
       if(!histOK || !h){ cls='bad'; txt='本地历史数据缺失'; nBad++; }
+      else if(r.multi){
+        /* 6.30：复式行展开逐注比历史，≤2000 注才做，超过只报注数 */
+        let mt=null;
+        if(r.bets<=2000){ try{ mt=hcMultiHitCount(state.type, r.nums); }catch(e){} }
+        if(!mt || !mt.ok){ cls='bad'; txt=r.bets+' 注 · 注数过多未比对'; nBad++; }
+        else if(mt.h1+mt.h2>0){
+          cls='dup'; txt=r.bets+' 注中 '+(mt.h1+mt.h2)+' 注重号（一等 '+mt.h1+' / 二等 '+mt.h2+'）'; nDup++;
+        }
+        else{ cls='ok'; txt=r.bets+' 注均无历史重号'; nOk++; }
+      }
       else{
         const hit=hcLookup({type:state.type, mode:'single', numbers:r.nums});
         if(hit){ cls='dup'; txt=(hit.lv===1?'历史一等重号 ':'历史二等重号 ')+'第'+hit.issue+'期'; nDup++; }
@@ -4321,10 +4438,10 @@ async function qipRun(){
   }).join('');
   res.innerHTML=html;
   const parts=[];
-  if(nDup) parts.push(nDup+' 注重号');
-  if(nOk) parts.push(nOk+' 注无重号');
-  if(nBad) parts.push(nBad+' 注未比对');
-  if(foot) foot.textContent = '共 '+rows.length+' 注：'+parts.join('、')
+  if(nDup) parts.push(nDup+' 行有重号');
+  if(nOk) parts.push(nOk+' 行无重号');
+  if(nBad) parts.push(nBad+' 行未比对');
+  if(foot) foot.textContent = '共 '+rows.length+' 行：'+parts.join('、')
     + (h ? ('　｜　本地历史 '+h.count+' 期，至第 '+h.last+' 期') : '　｜　本地历史数据缺失');
   go.classList.remove('busy');
 }
