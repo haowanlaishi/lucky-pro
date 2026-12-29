@@ -75,6 +75,8 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     private var lastTry: CFTimeInterval = 0
     private var hitStreak = 0
     private let tryInterval: CFTimeInterval = 0.45
+    /// 引导框换算出的 Vision 归一化识别区域（原点左下），由主线程算、取帧线程读
+    private var roiRect: CGRect?
 
     private let tint = UIColor(red: 0.18, green: 0.66, blue: 0.58, alpha: 1)
     private let okTint = UIColor(red: 0.24, green: 0.86, blue: 0.62, alpha: 1)
@@ -155,12 +157,12 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         ])
     }
 
-    /// 引导框：横向 86% 宽、贴上部三分之一，高度不超过 220
+    /// 引导框：横向 86% 宽不变；高度拉长成竖状（实票是一注一行、多注往下叠），顶部上提到屏高 16%
     private func guideRect() -> CGRect {
         let w = view.bounds.width * 0.86
-        let h = min(view.bounds.height * 0.34, 220)
+        let h = min(view.bounds.height * 0.68, 580)
         let x = (view.bounds.width - w) / 2
-        let y = max(view.bounds.height * 0.30, 90)
+        let y = max(view.bounds.height * 0.16, 90)
         return CGRect(x: x, y: y, width: w, height: h)
     }
 
@@ -193,9 +195,27 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
 
         scanLayer.frame = CGRect(x: hole.minX + 12, y: hole.minY + 8, width: hole.width - 24, height: 3)
         ensureScanAnimation()
+        roiRect = computeROI()
     }
 
-    /// 扫描光带：框内上下往返（1.6s 一个来回）
+    /// 把引导框（每边外扩 6%）换算成 Vision 的归一化识别区域。
+    /// previewLayer 是 resizeAspectFill，直接用 AVFoundation 的坐标转换，裁切与方向都由它处理；
+    /// Vision 的 regionOfInterest 原点在左下，所以 y 要翻过来。
+    private func computeROI() -> CGRect? {
+        guard let pl = previewLayer, view.bounds.width > 0 else { return nil }
+        let g = guideRect()
+        let r = g.insetBy(dx: -g.width * 0.06, dy: -g.height * 0.06)
+        let p1 = pl.captureDevicePointConverted(fromLayerPoint: CGPoint(x: r.minX, y: r.minY))
+        let p2 = pl.captureDevicePointConverted(fromLayerPoint: CGPoint(x: r.maxX, y: r.maxY))
+        let x0 = min(p1.x, p2.x), x1 = max(p1.x, p2.x)
+        let y0 = min(p1.y, p2.y), y1 = max(p1.y, p2.y)
+        var out = CGRect(x: x0, y: 1 - y1, width: x1 - x0, height: y1 - y0)
+        out = out.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        if out.isNull || out.width < 0.1 || out.height < 0.05 { return nil }
+        return out
+    }
+
+    /// 扫描光带：框内上下往返（单程约 1.3s，框拉高后不显得赶）
     private func ensureScanAnimation() {
         if scanLayer.animation(forKey: "scan") != nil { return }
         let r = guideRect()
@@ -203,7 +223,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         let a = CABasicAnimation(keyPath: "transform.translation.y")
         a.fromValue = 0
         a.toValue = dist
-        a.duration = 0.8
+        a.duration = 1.3
         a.autoreverses = true
         a.repeatCount = .infinity
         a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -244,26 +264,27 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
 
     private func startSession() {
         guard !done else { return }
-        session.beginConfiguration()
-        if session.canSetSessionPreset(.hd1920x1080) {
-            session.sessionPreset = .hd1920x1080
-        } else if session.canSetSessionPreset(.hd1280x720) {
-            session.sessionPreset = .hd1280x720
-        } else {
-            session.sessionPreset = .high
-        }
 
         guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
               let input = try? AVCaptureDeviceInput(device: device) else {
-            session.commitConfiguration()
             finish(nil, "找不到后置摄像头")
             return
         }
+
+        session.beginConfiguration()
+        // inputPriority 才能用 activeFormat 手动指定 4K；否则 preset 会覆盖
+        session.sessionPreset = .inputPriority
         if session.canAddInput(input) { session.addInput(input) }
 
+        // 尽量上 4K（3840×2160）：字更大，Vision 才不会把一行拆成两行；拿不到就退 1080p
+        if !applyBestFormat(device) {
+            session.sessionPreset = .hd1920x1080
+        }
+
         // 视频流取帧（无快门声），帧率交给 alwaysDiscardsLateVideoFrames 控制
+        // 4K 下用 NV12（8bit 420）而不是 BGRA：单帧 12.4MB，省下三分之二内存，Vision 同样认
         videoOutput.alwaysDiscardsLateVideoFrames = true
-        videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+        videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange]
         videoOutput.setSampleBufferDelegate(self, queue: videoQueue)
         if session.canAddOutput(videoOutput) { session.addOutput(videoOutput) }
 
@@ -288,12 +309,45 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         view.layer.insertSublayer(layer, at: 0)
         previewLayer = layer
 
+        if let pc = layer.connection, pc.isVideoOrientationSupported {
+            pc.videoOrientation = .portrait
+        }
         if let conn = videoOutput.connection(with: .video), conn.isVideoOrientationSupported {
             conn.videoOrientation = .portrait
         }
 
+        // previewLayer 就绪后重算一次，保证 ROI 与框的位置对得上
+        layoutOverlay()
+
         DispatchQueue.global(qos: .userInitiated).async {
             self.session.startRunning()
+        }
+    }
+
+    /// 选设备上最大的 16:9 格式（一般 3840×2160），并锁 30fps；失败返回 false 让上层退回 1080p
+    @discardableResult
+    private func applyBestFormat(_ device: AVCaptureDevice) -> Bool {
+        var best: AVCaptureDevice.Format?
+        var bestPixels = 0
+        for f in device.formats {
+            let d = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+            guard d.width > 0, d.height > 0, Int(d.width) * 9 == Int(d.height) * 16 else { continue }
+            let ok = f.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= 30 && $0.maxFrameRate >= 30 }
+            guard ok else { continue }
+            let px = Int(d.width) * Int(d.height)
+            if px > bestPixels { bestPixels = px; best = f }
+        }
+        guard let fmt = best, bestPixels >= 1920 * 1080 else { return false }
+        do {
+            try device.lockForConfiguration()
+            device.activeFormat = fmt
+            let dur = CMTime(value: 1, timescale: 30)
+            device.activeVideoMinFrameDuration = dur
+            device.activeVideoMaxFrameDuration = dur
+            device.unlockForConfiguration()
+            return true
+        } catch {
+            return false
         }
     }
 
@@ -335,6 +389,10 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         request.usesLanguageCorrection = false
         request.recognitionLanguages = ["zh-Hans", "en-US"]
         request.minimumTextHeight = 0.008
+        // 只识别引导框内（外扩 6%）的区域：等同把有效像素放大，还能躲开票面其他文字
+        if let roi = roiRect {
+            request.regionOfInterest = roi
+        }
 
         // 连接方向已固定为 portrait，帧方向与预览一致
         let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
