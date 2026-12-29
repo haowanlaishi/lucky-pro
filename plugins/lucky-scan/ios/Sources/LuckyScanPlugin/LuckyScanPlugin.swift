@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import AVFoundation
 import Vision
+import QuartzCore
 import Capacitor
 
 // 6.15-scan：彩票票面号码扫描（实时预览 + 引导框 + 自动抓一帧识别，不落盘）
@@ -51,21 +52,31 @@ public class LuckyScanPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 }
 
-final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDelegate {
+// 6.18：改用视频流取帧（AVCaptureVideoDataOutput），不再调 capturePhoto —— 系统快门声随之消失。
+// 相机一开就连续识别（每 0.45s 一帧），识别到号码自动收工；引导框加四角描边 + 扫描光带，成功时变绿放大。
+final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputSampleBufferDelegate {
 
     var onFinish: (([String], String?) -> Void)?
 
     private let session = AVCaptureSession()
-    private let photoOutput = AVCapturePhotoOutput()
+    private let videoOutput = AVCaptureVideoDataOutput()
+    private let videoQueue = DispatchQueue(label: "lucky.scan.video")
     private var previewLayer: AVCaptureVideoPreviewLayer?
+
     private let dimLayer = CAShapeLayer()
     private let boxLayer = CAShapeLayer()
+    private let cornerLayer = CAShapeLayer()
+    private let scanLayer = CAGradientLayer()
     private let tipLabel = UILabel()
-    private let shutterButton = UIButton(type: .system)
     private let closeButton = UIButton(type: .system)
+
     private var busy = false
     private var done = false
-    private var autoTimer: Timer?
+    private var lastTry: CFTimeInterval = 0
+    private let tryInterval: CFTimeInterval = 0.45
+
+    private let tint = UIColor(red: 0.18, green: 0.66, blue: 0.58, alpha: 1)
+    private let okTint = UIColor(red: 0.24, green: 0.86, blue: 0.62, alpha: 1)
 
     // MARK: - 生命周期
 
@@ -84,8 +95,7 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        autoTimer?.invalidate()
-        autoTimer = nil
+        scanLayer.removeAllAnimations()
         stopSessionIfNeeded()
     }
 
@@ -97,26 +107,33 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
         view.layer.addSublayer(dimLayer)
 
         boxLayer.fillColor = UIColor.clear.cgColor
-        boxLayer.strokeColor = UIColor(red: 0.18, green: 0.66, blue: 0.58, alpha: 1).cgColor
-        boxLayer.lineWidth = 2
+        boxLayer.strokeColor = tint.withAlphaComponent(0.6).cgColor
+        boxLayer.lineWidth = 1.5
         view.layer.addSublayer(boxLayer)
 
-        tipLabel.text = "把票面的「投注号码」放进取景框，自动识别"
+        cornerLayer.fillColor = UIColor.clear.cgColor
+        cornerLayer.strokeColor = tint.cgColor
+        cornerLayer.lineWidth = 3
+        cornerLayer.lineCap = .round
+        view.layer.addSublayer(cornerLayer)
+
+        scanLayer.colors = [
+            UIColor.clear.cgColor,
+            tint.withAlphaComponent(0.85).cgColor,
+            UIColor.clear.cgColor
+        ]
+        scanLayer.locations = [0, 0.5, 1]
+        scanLayer.startPoint = CGPoint(x: 0, y: 0.5)
+        scanLayer.endPoint = CGPoint(x: 1, y: 0.5)
+        view.layer.addSublayer(scanLayer)
+
+        tipLabel.text = "对准票面的号码区，正在识别…"
         tipLabel.textColor = .white
         tipLabel.font = .systemFont(ofSize: 13, weight: .medium)
         tipLabel.textAlignment = .center
         tipLabel.numberOfLines = 2
         tipLabel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(tipLabel)
-
-        shutterButton.setTitle("手动抓一帧", for: .normal)
-        shutterButton.setTitleColor(.white, for: .normal)
-        shutterButton.titleLabel?.font = .systemFont(ofSize: 14, weight: .bold)
-        shutterButton.backgroundColor = UIColor(red: 0.18, green: 0.66, blue: 0.58, alpha: 1)
-        shutterButton.layer.cornerRadius = 20
-        shutterButton.translatesAutoresizingMaskIntoConstraints = false
-        shutterButton.addTarget(self, action: #selector(tapShutter), for: .touchUpInside)
-        view.addSubview(shutterButton)
 
         closeButton.setTitle("取消", for: .normal)
         closeButton.setTitleColor(.white, for: .normal)
@@ -128,12 +145,7 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
         NSLayoutConstraint.activate([
             tipLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
             tipLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
-            tipLabel.bottomAnchor.constraint(equalTo: shutterButton.topAnchor, constant: -18),
-
-            shutterButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            shutterButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -24),
-            shutterButton.widthAnchor.constraint(equalToConstant: 140),
-            shutterButton.heightAnchor.constraint(equalToConstant: 40),
+            tipLabel.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -40),
 
             closeButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             closeButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 10),
@@ -151,16 +163,65 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
         return CGRect(x: x, y: y, width: w, height: h)
     }
 
+    /// 四角 L 形描边（局部坐标，配合 cornerLayer.frame = 框）
+    private func cornerPath(_ r: CGRect) -> CGPath {
+        let len = min(28, min(r.width, r.height) / 3)
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 0, y: len));            p.addLine(to: CGPoint(x: 0, y: 0));            p.addLine(to: CGPoint(x: len, y: 0))
+        p.move(to: CGPoint(x: r.width - len, y: 0));  p.addLine(to: CGPoint(x: r.width, y: 0));      p.addLine(to: CGPoint(x: r.width, y: len))
+        p.move(to: CGPoint(x: r.width, y: r.height - len)); p.addLine(to: CGPoint(x: r.width, y: r.height)); p.addLine(to: CGPoint(x: r.width - len, y: r.height))
+        p.move(to: CGPoint(x: len, y: r.height));     p.addLine(to: CGPoint(x: 0, y: r.height));     p.addLine(to: CGPoint(x: 0, y: r.height - len))
+        return p.cgPath
+    }
+
     private func layoutOverlay() {
         guard view.bounds.width > 0 else { return }
-        let hole = UIBezierPath(roundedRect: guideRect(), cornerRadius: 12)
+        let hole = guideRect()
+
         let path = UIBezierPath(rect: view.bounds)
-        path.append(hole)
+        path.append(UIBezierPath(roundedRect: hole, cornerRadius: 12))
         path.usesEvenOddFillRule = true
         dimLayer.frame = view.bounds
         dimLayer.path = path.cgPath
-        boxLayer.frame = view.bounds
-        boxLayer.path = hole.cgPath
+
+        boxLayer.frame = hole
+        boxLayer.path = UIBezierPath(roundedRect: CGRect(origin: .zero, size: hole.size), cornerRadius: 12).cgPath
+
+        cornerLayer.frame = hole
+        cornerLayer.path = cornerPath(CGRect(origin: .zero, size: hole.size))
+
+        scanLayer.frame = CGRect(x: hole.minX + 12, y: hole.minY + 8, width: hole.width - 24, height: 3)
+        ensureScanAnimation()
+    }
+
+    /// 扫描光带：框内上下往返（1.6s 一个来回）
+    private func ensureScanAnimation() {
+        if scanLayer.animation(forKey: "scan") != nil { return }
+        let r = guideRect()
+        let dist = max(0, r.height - 24)
+        let a = CABasicAnimation(keyPath: "transform.translation.y")
+        a.fromValue = 0
+        a.toValue = dist
+        a.duration = 0.8
+        a.autoreverses = true
+        a.repeatCount = .infinity
+        a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        scanLayer.add(a, forKey: "scan")
+    }
+
+    /// 识别成功：描边与光带转亮绿、框轻微放大，然后由调用方延时收相机
+    private func markSuccess() {
+        scanLayer.removeAllAnimations()
+        scanLayer.opacity = 0
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(0.18)
+        cornerLayer.strokeColor = okTint.cgColor
+        boxLayer.strokeColor = okTint.cgColor
+        boxLayer.lineWidth = 2.5
+        cornerLayer.transform = CATransform3DMakeScale(1.04, 1.04, 1)
+        CATransaction.commit()
+        tipLabel.text = "识别成功"
+        tipLabel.textColor = okTint
     }
 
     // MARK: - 相机
@@ -183,7 +244,11 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
     private func startSession() {
         guard !done else { return }
         session.beginConfiguration()
-        session.sessionPreset = .photo
+        if session.canSetSessionPreset(.hd1280x720) {
+            session.sessionPreset = .hd1280x720
+        } else {
+            session.sessionPreset = .high
+        }
 
         guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
               let input = try? AVCaptureDeviceInput(device: device) else {
@@ -192,7 +257,12 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
             return
         }
         if session.canAddInput(input) { session.addInput(input) }
-        if session.canAddOutput(photoOutput) { session.addOutput(photoOutput) }
+
+        // 视频流取帧（无快门声），帧率交给 alwaysDiscardsLateVideoFrames 控制
+        videoOutput.alwaysDiscardsLateVideoFrames = true
+        videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+        videoOutput.setSampleBufferDelegate(self, queue: videoQueue)
+        if session.canAddOutput(videoOutput) { session.addOutput(videoOutput) }
 
         do {
             try device.lockForConfiguration()
@@ -201,8 +271,9 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
             }
             device.unlockForConfiguration()
         } catch {
-            // 对焦模式设置失败不影响识别，只是可能更依赖重试
+            // 对焦设置失败不影响识别
         }
+
         session.commitConfiguration()
 
         let layer = AVCaptureVideoPreviewLayer(session: session)
@@ -211,15 +282,12 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
         view.layer.insertSublayer(layer, at: 0)
         previewLayer = layer
 
+        if let conn = videoOutput.connection(with: .video), conn.isVideoOrientationSupported {
+            conn.videoOrientation = .portrait
+        }
+
         DispatchQueue.global(qos: .userInitiated).async {
             self.session.startRunning()
-            DispatchQueue.main.async {
-                guard !self.done else { return }
-                self.autoTimer?.invalidate()
-                self.autoTimer = Timer.scheduledTimer(withTimeInterval: 1.3, repeats: false) { _ in
-                    self.capture()
-                }
-            }
         }
     }
 
@@ -231,65 +299,29 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
         }
     }
 
-    // MARK: - 抓帧
-
-    @objc private func tapShutter() {
-        capture()
-    }
-
     @objc private func tapClose() {
         if done { return }
         done = true
-        autoTimer?.invalidate()
-        autoTimer = nil
         stopSessionIfNeeded()
         dismiss(animated: true) {
             self.onFinish?([], "已取消扫描")
         }
     }
 
-    private func capture() {
-        guard !done, !busy, session.isRunning else { return }
+    // MARK: - 取帧
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard !done, !busy else { return }
+        let now = CACurrentMediaTime()
+        if now - lastTry < tryInterval { return }
+        lastTry = now
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         busy = true
-        setTip("正在识别…")
-        let settings = AVCapturePhotoSettings()
-        // 不设 flashMode：设备不支持时设置会抛异常，取默认即可
-        photoOutput.capturePhoto(with: settings, delegate: self)
-    }
 
-    func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
-        busy = false
-        guard !done else { return }
-        guard error == nil,
-              let data = photo.fileDataRepresentation(),
-              let image = UIImage(data: data),
-              let cgImage = image.cgImage else {
-            setTip("抓帧失败，请点「手动抓一帧」重试")
-            return
-        }
-        recognize(cgImage, orientation: cgOrientation(image.imageOrientation))
-    }
-
-    private func cgOrientation(_ o: UIImage.Orientation) -> CGImagePropertyOrientation {
-        switch o {
-        case .up: return .up
-        case .down: return .down
-        case .left: return .left
-        case .right: return .right
-        case .upMirrored: return .upMirrored
-        case .downMirrored: return .downMirrored
-        case .leftMirrored: return .leftMirrored
-        case .rightMirrored: return .rightMirrored
-        @unknown default: return .up
-        }
-    }
-
-    // MARK: - 识别
-
-    private func recognize(_ cgImage: CGImage, orientation: CGImagePropertyOrientation) {
         let request = VNRecognizeTextRequest { [weak self] req, err in
             guard let self = self else { return }
             DispatchQueue.main.async {
+                self.busy = false
                 self.handleRecognition(req, err)
             }
         }
@@ -297,15 +329,12 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
         request.usesLanguageCorrection = false
         request.recognitionLanguages = ["zh-Hans", "en-US"]
 
-        let handler = VNImageRequestHandler(cgImage: cgImage, orientation: orientation, options: [:])
-        DispatchQueue.global(qos: .userInitiated).async {
-            do {
-                try handler.perform([request])
-            } catch {
-                DispatchQueue.main.async {
-                    self.setTip("识别失败，请点「手动抓一帧」重试")
-                }
-            }
+        // 连接方向已固定为 portrait，帧方向与预览一致
+        let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
+        do {
+            try handler.perform([request])
+        } catch {
+            DispatchQueue.main.async { self.busy = false }
         }
     }
 
@@ -324,7 +353,7 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
             }
         }
 
-        // 粗筛：至少要有一行含 4 个以上数字，否则认为没对准号码区
+        // 粗筛：至少要有一行含 4 个以上数字，否则认为没对准号码区（继续扫，不收工）
         let digitHeavy = lines.filter { line in
             line.filter { $0.isNumber }.count >= 4
         }
@@ -334,12 +363,13 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
         }
 
         done = true
-        autoTimer?.invalidate()
-        autoTimer = nil
+        markSuccess()
         stopSessionIfNeeded()
         let result = lines
-        dismiss(animated: true) {
-            self.onFinish?(result, nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
+            self.dismiss(animated: true) {
+                self.onFinish?(result, nil)
+            }
         }
     }
 
@@ -352,8 +382,6 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
     private func finish(_ lines: [String]?, _ error: String?) {
         if done { return }
         done = true
-        autoTimer?.invalidate()
-        autoTimer = nil
         stopSessionIfNeeded()
         let payload = lines ?? []
         dismiss(animated: true) {
@@ -364,8 +392,6 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
     func cancelAndDismiss() {
         if !done {
             done = true
-            autoTimer?.invalidate()
-            autoTimer = nil
             stopSessionIfNeeded()
         }
         dismiss(animated: true, completion: nil)
