@@ -830,35 +830,67 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         }
     }
 
-    /// 抓帧模式：整张 12MP 照片识别（框外也算），命中完整号码就收工（不做多帧累积）。
+    /// 抓帧模式：整张 12MP 照片识别，只保留落在引导框内的文字行（像素不动、清晰度不变）；
+    /// 框内没读到完整号码时退整张再判一次（兜底），避免票出框就白扫。
     /// 先把 EXIF 方向烘进像素（oriented），之后找票边、转正、识别全在“眼睛看到”的坐标系里，只有一套数字。
     /// 超过 3° 才转正；找不到票边就不转，原图直接识别。
     private func recognizePhoto(_ cgImage: CGImage, orientation: CGImagePropertyOrientation) {
         busy = true
         setTip("正在识别…")
+        let roi = roiRect
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
             var image = CIImage(cgImage: cgImage)
                 .oriented(forExifOrientation: Int32(orientation.rawValue))
+            var box = roi
 
             if let ang = self.photoTilt(image), abs(ang) > 0.052 {
+                let origSize = image.extent.size
                 let rotated = image.transformed(by: CGAffineTransform(rotationAngle: -ang))
+                let newSize = rotated.extent.size
                 image = rotated.transformed(by: CGAffineTransform(translationX: -rotated.extent.minX,
                                                                   y: -rotated.extent.minY))
+                // 图转过，框的归一化坐标也要跟着换算到新尺寸
+                if let r = roi {
+                    box = self.rotatedROI(r, orig: origSize, angle: -ang, new: newSize)
+                }
             }
 
             let request = VNRecognizeTextRequest { req, err in
                 DispatchQueue.main.async {
                     self.busy = false
                     guard !self.done else { return }
-                    let lines = self.mergeVisualLines(req.results as? [VNRecognizedTextObservation])
-                    let strong = lines.filter { $0.filter { $0.isNumber }.count >= 6 }
-                    if err != nil || strong.isEmpty {
-                        self.setTip("没读到完整号码，把票放正、让号码占满框，再点「抓一帧」")
+                    if err != nil {
+                        self.setTip("识别出错，再点一次「抓一帧」")
                         return
                     }
-                    self.succeed(with: lines)
+                    let obs = req.results as? [VNRecognizedTextObservation] ?? []
+                    func strong(_ ls: [String]) -> Bool {
+                        ls.contains { $0.filter { $0.isNumber }.count >= 6 }
+                    }
+                    let inside: [VNRecognizedTextObservation]
+                    if let b = box {
+                        inside = obs.filter {
+                            b.contains(CGPoint(x: $0.boundingBox.midX, y: $0.boundingBox.midY))
+                        }
+                    } else {
+                        inside = obs
+                    }
+                    var lines = self.mergeVisualLines(inside)
+                    if strong(lines) {
+                        self.succeed(with: lines)
+                        return
+                    }
+                    // 兜底：框内没读到完整号码，退整张再判一次
+                    if inside.count != obs.count {
+                        lines = self.mergeVisualLines(obs)
+                        if strong(lines) {
+                            self.succeed(with: lines)
+                            return
+                        }
+                    }
+                    self.setTip("没读到完整号码，把票放正、让号码占满框，再点「抓一帧」")
                 }
             }
             request.recognitionLevel = .accurate
