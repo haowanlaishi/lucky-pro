@@ -73,8 +73,14 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     private var busy = false
     private var done = false
     private var lastTry: CFTimeInterval = 0
-    private var hitStreak = 0
     private let tryInterval: CFTimeInterval = 0.45
+    /// 多帧累积的行（按数字序列去重）：解决“一两帧只读到几行就收工”的缺行问题
+    private var collected: [(sig: String, text: String)] = []
+    /// 帧间稳定性：连续两帧读到一模一样的行集合才收工
+    private var lastFrameSig = ""
+    private var stableStreak = 0
+    private var firstTry: CFTimeInterval = 0
+    private let maxScanTime: CFTimeInterval = 6.0
     /// 引导框换算出的 Vision 归一化识别区域（原点左下），由主线程算、取帧线程读
     private var roiRect: CGRect?
 
@@ -405,46 +411,93 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
 
     private func handleRecognition(_ request: VNRequest, _ error: Error?) {
         guard !done else { return }
-        guard error == nil, let observed = request.results as? [VNRecognizedTextObservation], !observed.isEmpty else {
-            hitStreak = 0
+        if firstTry == 0 { firstTry = CACurrentMediaTime() }
+        let timeout = CACurrentMediaTime() - firstTry > maxScanTime
+
+        // 先按几何位置把“被切碎的同一视觉行”拼回去，再累积
+        let lines = mergeVisualLines(request.results as? [VNRecognizedTextObservation])
+
+        if lines.isEmpty && collected.isEmpty {
             setTip("没读到文字，请靠近一点，把号码区对准框内")
+            if timeout { finish(nil, "没读到号码，请靠近一点再试") }
             return
         }
 
-        var lines: [String] = []
-        for obs in observed {
-            if let text = obs.topCandidates(1).first?.string {
-                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty { lines.append(trimmed) }
+        var frameSigs: [String] = []
+        for l in lines {
+            let sig = String(l.filter { $0.isNumber })
+            guard sig.count >= 4 else { continue }
+            frameSigs.append(sig)
+            if !collected.contains(where: { $0.sig == sig }) {
+                collected.append((sig, l))
             }
         }
 
-        // 完整一注的门槛：单行至少 6 个数字（双色球 6+1、大乐透 5+2、七星彩 7 都过线；
-        // 只有前区 5 个的残行过不了，避免把半行当成一注收工）
-        let strong = lines.filter { line in
-            line.filter { $0.isNumber }.count >= 6
+        // 帧间稳定性：本帧的行集合与上一帧完全相同 → 稳定计数 +1
+        let frameSig = frameSigs.joined(separator: "|")
+        if frameSig == lastFrameSig && !frameSig.isEmpty {
+            stableStreak += 1
+        } else {
+            lastFrameSig = frameSig
+            stableStreak = 0
         }
-        if strong.isEmpty {
-            hitStreak = 0
+
+        let strongCount = collected.filter { $0.sig.count >= 6 }.count
+
+        // 收工：已读到至少一行完整号码，且连续 2 帧读到完全相同的行集合（框内读全了）
+        if (strongCount > 0 && stableStreak >= 1) || (timeout && !collected.isEmpty) {
+            done = true
+            markSuccess()
+            stopSessionIfNeeded()
+            let result = collected.map { $0.text }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
+                self.dismiss(animated: true) {
+                    self.onFinish?(result, nil)
+                }
+            }
+            return
+        }
+
+        if timeout && collected.isEmpty {
+            finish(nil, "没读到号码，请靠近一点再试")
+            return
+        }
+
+        if strongCount == 0 {
             setTip("号码还不完整，再靠近一点、让号码占满框")
-            return
+        } else {
+            setTip("已读到 \(collected.count) 行，继续补全…")
         }
+    }
 
-        // 连续 2 帧都读到完整号码才收工，避免抓到刚对焦时的糊帧
-        hitStreak += 1
-        if hitStreak < 2 {
-            setTip("已读到号码，确认中…")
-            return
+    /// 把 Vision 的文本块按“同一视觉行”合并：
+    /// y 中心差小于 0.6 倍行高 → 同一行，按 x 从左到右用空格拼起来。
+    /// 这样“01 05 08 12 19”和“+ 03 07”被切成的两块会重新变成一行。
+    private func mergeVisualLines(_ obs: [VNRecognizedTextObservation]?) -> [String] {
+        guard let obs = obs, !obs.isEmpty else { return [] }
+        var items: [(box: CGRect, text: String)] = []
+        for o in obs {
+            guard let t = o.topCandidates(1).first?.string else { continue }
+            let trimmed = t.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { items.append((o.boundingBox, trimmed)) }
         }
+        if items.isEmpty { return [] }
 
-        done = true
-        markSuccess()
-        stopSessionIfNeeded()
-        let result = lines
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
-            self.dismiss(animated: true) {
-                self.onFinish?(result, nil)
+        // Vision 原点在左下：y 越大越靠上
+        items.sort { $0.box.midY > $1.box.midY }
+
+        var groups: [[(box: CGRect, text: String)]] = []
+        for it in items {
+            if let idx = groups.indices.last,
+               let ref = groups[idx].first,
+               abs(ref.box.midY - it.box.midY) < max(ref.box.height, it.box.height) * 0.6 {
+                groups[idx].append(it)
+            } else {
+                groups.append([it])
             }
+        }
+        return groups.map { g in
+            g.sorted { $0.box.minX < $1.box.minX }.map { $0.text }.joined(separator: " ")
         }
     }
 
