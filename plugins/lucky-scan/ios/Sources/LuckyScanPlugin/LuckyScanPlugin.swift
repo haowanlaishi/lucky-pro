@@ -83,9 +83,8 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     private let photoOutput = AVCapturePhotoOutput()
     private var photoReady = false
     private var videoReady = false
-    /// true = 实时（视频流取帧，无声）；false = 抓帧（拍一张照片，有快门声）
-    private var liveMode = true
-    private let modeKey = "lucky_scan_mode"
+    /// true = 实时（视频流取帧，无声）；false = 抓帧（拍一张照片，有快门声）。进来固定是抓帧
+    private var liveMode = false
 
     private var busy = false
     private var done = false
@@ -119,8 +118,10 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
-        // 默认抓帧（稳定准确更好），用户切过就按记忆来
-        liveMode = (UserDefaults.standard.string(forKey: modeKey) ?? "photo") != "live"
+        // 临时打扫：清掉旧版本存的模式记忆（已不再读取），下一版删掉这一行
+        UserDefaults.standard.removeObject(forKey: "lucky_scan_mode")
+        // 每次进来都默认抓帧（稳定准确更好），不记忆上次选择；实时只是本页内的临时切换
+        liveMode = false
         buildUI()
         applyModeUI()
         requestPermission()
@@ -332,7 +333,6 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
 
     @objc private func tapMode() {
         liveMode.toggle()
-        UserDefaults.standard.set(liveMode ? "live" : "photo", forKey: modeKey)
         // 切到抓帧算新的一轮，重新允许自动拍一次；切回实时就把待拍的定时器撤掉
         autoShotDone = false
         cancelAutoShot()
