@@ -21,16 +21,6 @@ jobs:
       - name: Sync web app into iOS project
         run: npx cap sync ios
 
-      # cap sync 每次都会重写 ios/App/App/capacitor.config.json，
-      # 手写的 LuckyScanPlugin 不属于任何 npm 插件，CLI 不会把它写进 packageClassList，
-      # 于是真机上 window.Capacitor.Plugins 里没有它。这里补回去，并用 grep 断言兜住。
-      - name: Register native scan plugin
-        run: |
-          node -e "const fs=require('fs');const p='ios/App/App/capacitor.config.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.packageClassList=c.packageClassList||[];if(c.packageClassList.indexOf('LuckyScanPlugin')<0){c.packageClassList.push('LuckyScanPlugin');}fs.writeFileSync(p,JSON.stringify(c,null,2));"
-          echo "=== packageClassList ==="
-          grep -A4 packageClassList ios/App/App/capacitor.config.json
-          grep -q "LuckyScanPlugin" ios/App/App/capacitor.config.json
-
       - name: Drop unused gallery images
         run: rm -f ios/App/App/public/images/{32..99}.webp
 
@@ -48,6 +38,9 @@ jobs:
           echo "=== iOS 侧配置 ==="
           cat ios/App/App/capacitor.config.json
           grep -q "CapacitorHttp" ios/App/App/capacitor.config.json
+          echo "=== 原生插件注册（由 cap sync 自动写入）==="
+          grep -A4 "packageClassList" ios/App/App/capacitor.config.json
+          grep -q "LuckyScanPlugin" ios/App/App/capacitor.config.json
 
       - name: Build unsigned archive
         run: |
