@@ -1658,6 +1658,7 @@ function doDupCheck(extraNote){
   dupMark=res;
   hcOpen=true;
   renderList();
+  hmRefresh();          // 6.16：查完刷新入口胶囊（有标记 → 「关闭查重」，无标记 → 「记录查重」）
   const h=HIST&&HIST[state.type];
   const tail=h ? ('（历史 '+h.count+' 期，至第 '+h.last+' 期）'+(extraNote?' · '+extraNote:'')) : '';
   const gN=gis.length;
@@ -1680,6 +1681,7 @@ function hcClose(){
   hcOpen=false;
   hmHide();             // 6.14：关查重顺手把入口菜单收掉
   renderList();
+  hmRefresh();          // 6.16：胶囊文字同步复原为「记录查重」
   toast('已关闭查重标记');
 }
 // 6.12：可查条数预判（口径与 doDupCheck 一致：当前彩种+当前模式的记录，加已生成的筛选注）
@@ -3943,9 +3945,11 @@ function scanAndFill(){
   if(!m) return;
   if(rec) rec.addEventListener('click', e=>{
     e.stopPropagation();
-    hcToggle();
-    if(hcOn()){ hmRefresh(); clearTimeout(hmTimer); }   // 开启：菜单留着，等手动关
-    else { hmRefresh(); hmHide(); }                     // 关闭查重：文字复原后菜单一并收起
+    /* 6.16：hcRun 是异步的，不能在点击处用 hcOn() 判断（那时还是旧值，会把菜单立刻收掉）。
+       已有标记 → hcClose()（内部收菜单）；否则启动查重、菜单留着，
+       由 hmShow 的 5 秒定时器按查重结果决定去留（有标记则不淡出，等手动关）。 */
+    if(hcOn()){ hcClose(); return; }
+    hcRun();
   });
   if(inp) inp.addEventListener('click', e=>{
     e.stopPropagation();
