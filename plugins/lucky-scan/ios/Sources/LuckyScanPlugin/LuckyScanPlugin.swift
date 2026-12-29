@@ -118,8 +118,6 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
-        // 临时打扫：清掉旧版本存的模式记忆（已不再读取），下一版删掉这一行
-        UserDefaults.standard.removeObject(forKey: "lucky_scan_mode")
         // 每次进来都默认抓帧（稳定准确更好），不记忆上次选择；实时只是本页内的临时切换
         liveMode = false
         buildUI()
