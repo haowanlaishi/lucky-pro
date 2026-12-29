@@ -99,6 +99,15 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     private let maxScanTime: CFTimeInterval = 6.0
     /// 引导框换算出的 Vision 归一化识别区域（原点左下），由主线程算、取帧线程读
     private var roiRect: CGRect?
+    /// 抓帧用：比实时更宽的外扩，宁可多读一点也别漏行
+    private var photoRoiRect: CGRect?
+    private var cameraDevice: AVCaptureDevice?
+    /// 当前采集格式是不是实时用的 4K（nil = 还没配过）
+    private var formatIsLive: Bool?
+    /// 抓帧进场自动拍一次的定时器（老版本是 1.3s，这里用 1.5s）
+    private var autoTimer: Timer?
+    /// 本轮已经自动拍过（或用户手动拍过），就不再自动拍
+    private var autoShotDone = false
     /// 取帧计数：每 5 帧重估一次票面倾斜
     private var frameIndex = 0
     /// 当前票面倾斜角（弧度，正=上边向右上翘）；0 表示不旋转
@@ -127,6 +136,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        cancelAutoShot()
         scanLayer.removeAllAnimations()
         stopSessionIfNeeded()
     }
@@ -219,18 +229,41 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
 
     /// 模式切换后同步界面：抓帧模式显示按钮、停掉实时累积与扫描线
     private func applyModeUI() {
+        // 先配好采集格式，再挂/摘输出：避免在 4K 格式上挂照片输出这种别扭的中间状态
+        syncCaptureFormat()
         syncOutputs()
         modeButton.setTitle(liveMode ? "实时" : "抓帧", for: .normal)
         modeButton.setTitleColor(liveMode ? tint : okTint, for: .normal)
         modeButton.layer.borderColor = (liveMode ? tint : okTint).withAlphaComponent(0.7).cgColor
         shotButton.isHidden = liveMode
-        scanLayer.isHidden = !liveMode
+        scanLayer.isHidden = false
         resetCollect()
         if liveMode {
             setTip("让票边与绿框平行，正在识别…")
         } else {
-            setTip("调好画面后，点下方「抓一帧」")
+            setTip("对准票面，会自动抓一张；没抓准就点「抓一帧」重拍")
         }
+        scheduleAutoShot()
+    }
+
+    /// 抓帧模式进场自动拍一张（只一次）：等 1.5s 让对焦稳定，快门只响一声；
+    /// 失败或用户手动拍过之后不再自动，改手点「抓一帧」
+    private func scheduleAutoShot() {
+        autoTimer?.invalidate()
+        autoTimer = nil
+        guard !liveMode, !done, !autoShotDone, session.isRunning else { return }
+        autoTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in
+            guard let self = self else { return }
+            self.autoTimer = nil
+            guard !self.done, !self.busy, !self.autoShotDone else { return }
+            self.autoShotDone = true
+            self.tapShot()
+        }
+    }
+
+    private func cancelAutoShot() {
+        autoTimer?.invalidate()
+        autoTimer = nil
     }
 
     private func resetCollect() {
@@ -239,6 +272,30 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         firstTry = 0
         frameIndex = 0
         tiltAngle = 0
+    }
+
+    /// 按模式切换采集格式：抓帧用 .photo（12MP 4:3 全画幅，上下比 16:9 多不少），实时回到 4K
+    private func syncCaptureFormat() {
+        guard session.isRunning, let device = cameraDevice else { return }
+        if formatIsLive == liveMode { return }
+        session.beginConfiguration()
+        if liveMode {
+            session.sessionPreset = .inputPriority
+            if !applyBestFormat(device) {
+                session.sessionPreset = .hd1920x1080
+            }
+        } else {
+            session.sessionPreset = .photo
+        }
+        session.commitConfiguration()
+        formatIsLive = liveMode
+        if let conn = videoOutput.connection(with: .video), conn.isVideoOrientationSupported {
+            conn.videoOrientation = .portrait
+        }
+        // 4:3 和 16:9 的可见区域不同，框的换算要跟着重算一次
+        DispatchQueue.main.async {
+            if !self.done { self.layoutOverlay() }
+        }
     }
 
     /// 换输出：实时只要视频流、抓帧只要照片。两路不能共存，否则拍照会被视频流抢带宽拖慢，
@@ -278,15 +335,19 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     @objc private func tapMode() {
         liveMode.toggle()
         UserDefaults.standard.set(liveMode ? "live" : "photo", forKey: modeKey)
+        // 切到抓帧算新的一轮，重新允许自动拍一次；切回实时就把待拍的定时器撤掉
+        autoShotDone = false
+        cancelAutoShot()
         applyModeUI()
     }
-
     @objc private func tapShot() {
         guard !done, !busy else { return }
         guard photoReady, session.isRunning else {
             setTip("抓帧还没就绪，稍等一下再点")
             return
         }
+        autoShotDone = true
+        cancelAutoShot()
         busy = true
         setTip("正在拍照…")
         let settings = AVCapturePhotoSettings()
@@ -317,30 +378,33 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         guard view.bounds.width > 0 else { return }
         let hole = guideRect()
 
+        // 直角框：遮罩洞、细边框都不带圆角，四角 L 形描边单独贴上去
         let path = UIBezierPath(rect: view.bounds)
-        path.append(UIBezierPath(roundedRect: hole, cornerRadius: 12))
+        path.append(UIBezierPath(rect: hole))
         path.usesEvenOddFillRule = true
         dimLayer.frame = view.bounds
         dimLayer.path = path.cgPath
 
         boxLayer.frame = hole
-        boxLayer.path = UIBezierPath(roundedRect: CGRect(origin: .zero, size: hole.size), cornerRadius: 12).cgPath
+        boxLayer.path = UIBezierPath(rect: CGRect(origin: .zero, size: hole.size)).cgPath
 
         cornerLayer.frame = hole
         cornerLayer.path = cornerPath(CGRect(origin: .zero, size: hole.size))
 
-        scanLayer.frame = CGRect(x: hole.minX + 12, y: hole.minY + 8, width: hole.width - 24, height: 3)
+        scanLayer.frame = CGRect(x: hole.minX + 6, y: hole.minY + 8, width: hole.width - 12, height: 3)
         ensureScanAnimation()
-        roiRect = computeROI()
+        roiRect = computeROI(expand: 0.06)
+        photoRoiRect = computeROI(expand: 0.15)
     }
 
-    /// 把引导框（每边外扩 6%）换算成 Vision 的归一化识别区域。
+    /// 把引导框（每边外扩 expand）换算成 Vision 的归一化识别区域。
     /// previewLayer 是 resizeAspectFill，直接用 AVFoundation 的坐标转换，裁切与方向都由它处理；
+    /// 设备坐标与输出分辨率无关，所以 4K 视频帧和 12MP 照片都能用同一套换算。
     /// Vision 的 regionOfInterest 原点在左下，所以 y 要翻过来。
-    private func computeROI() -> CGRect? {
+    private func computeROI(expand: CGFloat) -> CGRect? {
         guard let pl = previewLayer, view.bounds.width > 0 else { return nil }
         let g = guideRect()
-        let r = g.insetBy(dx: -g.width * 0.06, dy: -g.height * 0.06)
+        let r = g.insetBy(dx: -g.width * expand, dy: -g.height * expand)
         let p1 = pl.captureDevicePointConverted(fromLayerPoint: CGPoint(x: r.minX, y: r.minY))
         let p2 = pl.captureDevicePointConverted(fromLayerPoint: CGPoint(x: r.maxX, y: r.maxY))
         let x0 = min(p1.x, p2.x), x1 = max(p1.x, p2.x)
@@ -408,14 +472,21 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         }
 
         session.beginConfiguration()
-        // inputPriority 才能用 activeFormat 手动指定 4K；否则 preset 会覆盖
-        session.sessionPreset = .inputPriority
         if session.canAddInput(input) { session.addInput(input) }
+        cameraDevice = device
 
-        // 尽量上 4K（3840×2160）：字更大，Vision 才不会把一行拆成两行；拿不到就退 1080p
-        if !applyBestFormat(device) {
-            session.sessionPreset = .hd1920x1080
+        if liveMode {
+            // inputPriority 才能用 activeFormat 手动指定 4K；否则 preset 会覆盖
+            session.sessionPreset = .inputPriority
+            // 尽量上 4K（3840×2160）：字更大，Vision 才不会把一行拆成两行；拿不到就退 1080p
+            if !applyBestFormat(device) {
+                session.sessionPreset = .hd1920x1080
+            }
+        } else {
+            // 抓帧用 .photo：12MP 4:3 全画幅，上下比 16:9 多出不少画面
+            session.sessionPreset = .photo
         }
+        formatIsLive = liveMode
 
         // 视频流取帧（无快门声），帧率交给 alwaysDiscardsLateVideoFrames 控制
         // 4K 下用 NV12（8bit 420）而不是 BGRA：单帧 12.4MB，省下三分之二内存，Vision 同样认
@@ -767,10 +838,11 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         }
     }
 
-    /// 抓帧模式：一张照片只识别一次，命中完整号码就收工（不做多帧累积）
-    private func recognizePhoto(_ cgImage: CGImage, orientation: CGImagePropertyOrientation) {
+    /// 抓帧模式：一张照片只识别一次，命中完整号码就收工（不做多帧累积）。
+    /// 先按引导框（外扩 15%）裁着识别，一行号码都没读到时自动退回整张再识别一次。
+    private func recognizePhoto(_ cgImage: CGImage, orientation: CGImagePropertyOrientation, useROI: Bool = true) {
         busy = true
-        setTip("正在识别…")
+        setTip(useROI ? "正在识别…" : "改用整张再识别…")
         let request = VNRecognizeTextRequest { [weak self] req, err in
             guard let self = self else { return }
             DispatchQueue.main.async {
@@ -779,7 +851,11 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
                 let lines = self.mergeVisualLines(req.results as? [VNRecognizedTextObservation])
                 let strong = lines.filter { $0.filter { $0.isNumber }.count >= 6 }
                 if err != nil || strong.isEmpty {
-                    self.setTip("没读到完整号码，把票放正、让号码占满框，再点「抓一帧」")
+                    if useROI {
+                        self.recognizePhoto(cgImage, orientation: orientation, useROI: false)
+                    } else {
+                        self.setTip("没读到完整号码，把票放正、让号码占满框，再点「抓一帧」")
+                    }
                     return
                 }
                 self.succeed(with: lines)
@@ -789,8 +865,10 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         request.usesLanguageCorrection = false
         request.recognitionLanguages = ["zh-Hans", "en-US"]
         request.minimumTextHeight = 0.008
-        // 照片分辨率和比例可能与预览不同，框的映射不可靠 → 整张识别，引导框只作取景提示
-
+        // 设备坐标与输出分辨率无关，12MP 照片和 4K 视频帧用同一套框换算
+        if useROI, let roi = photoRoiRect {
+            request.regionOfInterest = roi
+        }
         let handler = VNImageRequestHandler(cgImage: cgImage, orientation: orientation, options: [:])
         DispatchQueue.global(qos: .userInitiated).async {
             do {
@@ -808,6 +886,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     private func succeed(with lines: [String]) {
         guard !done else { return }
         done = true
+        cancelAutoShot()
         markSuccess()
         stopSessionIfNeeded()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
@@ -826,6 +905,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     private func finish(_ lines: [String]?, _ error: String?) {
         if done { return }
         done = true
+        cancelAutoShot()
         stopSessionIfNeeded()
         let payload = lines ?? []
         dismiss(animated: true) {
@@ -836,6 +916,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     func cancelAndDismiss() {
         if !done {
             done = true
+            cancelAutoShot()
             stopSessionIfNeeded()
         }
         dismiss(animated: true, completion: nil)
