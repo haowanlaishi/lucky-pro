@@ -54,6 +54,14 @@ public class LuckyScanPlugin: CAPPlugin, CAPBridgedPlugin {
 
 // 6.18：改用视频流取帧（AVCaptureVideoDataOutput），不再调 capturePhoto —— 系统快门声随之消失。
 // 相机一开就连续识别（每 0.45s 一帧），识别到号码自动收工；引导框加四角描边 + 扫描光带，成功时变绿放大。
+
+/// 合并后的一个视觉行：文本 + 在画面里的纵向位置（Vision 归一化，原点左下）
+private struct VisualLine {
+    let text: String
+    let midY: CGFloat
+    let height: CGFloat
+}
+
 final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputSampleBufferDelegate, AVCapturePhotoCaptureDelegate {
 
     var onFinish: (([String], String?) -> Void)?
@@ -82,15 +90,18 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     private var done = false
     private var lastTry: CFTimeInterval = 0
     private let tryInterval: CFTimeInterval = 0.45
-    /// 多帧累积的行（按数字序列去重）：解决“一两帧只读到几行就收工”的缺行问题
-    private var collected: [(sig: String, text: String)] = []
-    /// 帧间稳定性：连续两帧读到一模一样的行集合才收工
-    private var lastFrameSig = ""
-    private var stableStreak = 0
+    /// 多帧累积的行：按画面里的纵向位置归并，同一位置只留一条（数字更多的），避免同一注反复出现
+    private var collected: [(sig: String, text: String, midY: CGFloat, height: CGFloat)] = []
+    /// 连续多少帧行数没增长且本帧覆盖全部累积行
+    private var noGrowStreak = 0
     private var firstTry: CFTimeInterval = 0
     private let maxScanTime: CFTimeInterval = 6.0
     /// 引导框换算出的 Vision 归一化识别区域（原点左下），由主线程算、取帧线程读
     private var roiRect: CGRect?
+    /// 取帧计数：每 5 帧重估一次票面倾斜
+    private var frameIndex = 0
+    /// 当前票面倾斜角（弧度，正=上边向右上翘）；0 表示不旋转
+    private var tiltAngle: CGFloat = 0
 
     private let tint = UIColor(red: 0.18, green: 0.66, blue: 0.58, alpha: 1)
     private let okTint = UIColor(red: 0.24, green: 0.86, blue: 0.62, alpha: 1)
@@ -214,7 +225,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         scanLayer.isHidden = !liveMode
         resetCollect()
         if liveMode {
-            setTip("对准票面的号码区，正在识别…")
+            setTip("让票边与绿框平行，正在识别…")
         } else if photoReady {
             setTip("调好画面后，点下方「抓一帧」")
         } else {
@@ -224,9 +235,10 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
 
     private func resetCollect() {
         collected.removeAll()
-        lastFrameSig = ""
-        stableStreak = 0
+        noGrowStreak = 0
         firstTry = 0
+        frameIndex = 0
+        tiltAngle = 0
     }
 
     /// 会话在跑时按模式增删照片输出（切过去预览会闪一下，但实时模式的视频格式不受牵连）
@@ -495,6 +507,41 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         busy = true
 
+        // 票面倾斜：每 5 帧重估一次；检测不到票边就沿用旧值，变化超过 8° 才更新（避免坐标系来回跳，位置去重才能对齐）
+        frameIndex += 1
+        if frameIndex % 5 == 1, let a = detectTilt(pixelBuffer) {
+            if abs(tiltAngle) < 0.052 || abs(a - tiltAngle) > 0.14 {
+                tiltAngle = a
+            }
+        }
+
+        let request = makeRecognizeRequest()
+        let handler: VNImageRequestHandler
+        if abs(tiltAngle) > 0.052 {
+            // 倾斜超过 3°：把整帧按反方向转正再识别（转正后按新尺寸重算识别区域）
+            let ci = CIImage(cvPixelBuffer: pixelBuffer)
+            var rotated = ci.transformed(by: CGAffineTransform(rotationAngle: -tiltAngle))
+            rotated = rotated.transformed(by: CGAffineTransform(translationX: -rotated.extent.minX,
+                                                              y: -rotated.extent.minY))
+            if let r = roiRect {
+                request.regionOfInterest = rotatedROI(r, orig: ci.extent.size,
+                                                      angle: -tiltAngle, new: rotated.extent.size)
+            }
+            handler = VNImageRequestHandler(ciImage: rotated, orientation: .up, options: [:])
+        } else {
+            if let roi = roiRect { request.regionOfInterest = roi }
+            // 连接方向已固定为 portrait，帧方向与预览一致
+            handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
+        }
+
+        do {
+            try handler.perform([request])
+        } catch {
+            DispatchQueue.main.async { self.busy = false }
+        }
+    }
+
+    private func makeRecognizeRequest() -> VNRecognizeTextRequest {
         let request = VNRecognizeTextRequest { [weak self] req, err in
             guard let self = self else { return }
             DispatchQueue.main.async {
@@ -506,18 +553,48 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         request.usesLanguageCorrection = false
         request.recognitionLanguages = ["zh-Hans", "en-US"]
         request.minimumTextHeight = 0.008
-        // 只识别引导框内（外扩 6%）的区域：等同把有效像素放大，还能躲开票面其他文字
-        if let roi = roiRect {
-            request.regionOfInterest = roi
-        }
+        return request
+    }
 
-        // 连接方向已固定为 portrait，帧方向与预览一致
+    /// 找票面四边形，用上边相对水平的夹角度量平面内的左右倾斜；找不到票边就返回 nil（不旋转）
+    private func detectTilt(_ pixelBuffer: CVPixelBuffer) -> CGFloat? {
+        let req = VNDetectRectanglesRequest()
+        req.maximumObservations = 1
+        req.minimumAspectRatio = 0.2
+        req.minimumSize = 0.2
+        req.minimumConfidence = 0.5
+        req.quadratureTolerance = 35
         let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
-        do {
-            try handler.perform([request])
-        } catch {
-            DispatchQueue.main.async { self.busy = false }
+        guard (try? handler.perform([req])) != nil,
+              let o = (req.results as? [VNRectangleObservation])?.first else { return nil }
+        let dx = o.topRight.x - o.topLeft.x
+        let dy = o.topRight.y - o.topLeft.y
+        guard abs(dx) > 0.0001 else { return nil }
+        return atan2(dy, dx)
+    }
+
+    /// 归一化矩形（Vision 原点左下）跟着图像一起旋转后，求新尺寸下的包围盒
+    private func rotatedROI(_ r: CGRect, orig: CGSize, angle: CGFloat, new: CGSize) -> CGRect {
+        guard orig.width > 0, orig.height > 0, new.width > 0, new.height > 0 else { return r }
+        let px = CGRect(x: r.minX * orig.width, y: r.minY * orig.height,
+                        width: r.width * orig.width, height: r.height * orig.height)
+        let cx = orig.width / 2, cy = orig.height / 2
+        let cosA = cos(angle), sinA = sin(angle)
+        var xs: [CGFloat] = [], ys: [CGFloat] = []
+        for p in [CGPoint(x: px.minX, y: px.minY), CGPoint(x: px.maxX, y: px.minY),
+                  CGPoint(x: px.minX, y: px.maxY), CGPoint(x: px.maxX, y: px.maxY)] {
+            let dx = p.x - cx, dy = p.y - cy
+            xs.append(dx * cosA - dy * sinA + cx)
+            ys.append(dx * sinA + dy * cosA + cy)
         }
+        // 旋转后整体平移过（minX/minY 归零），包围盒同步平移
+        let shiftX = (new.width - orig.width) / 2
+        let shiftY = (new.height - orig.height) / 2
+        let minX = (xs.min() ?? 0) + shiftX, minY = (ys.min() ?? 0) + shiftY
+        let maxX = (xs.max() ?? 0) + shiftX, maxY = (ys.max() ?? 0) + shiftY
+        let bb = CGRect(x: minX / new.width, y: minY / new.height,
+                        width: (maxX - minX) / new.width, height: (maxY - minY) / new.height)
+        return bb.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
     }
 
     private func handleRecognition(_ request: VNRequest, _ error: Error?) {
@@ -526,7 +603,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         let timeout = CACurrentMediaTime() - firstTry > maxScanTime
 
         // 先按几何位置把“被切碎的同一视觉行”拼回去，再累积
-        let lines = mergeVisualLines(request.results as? [VNRecognizedTextObservation])
+        let lines = mergeVisualLinesDetailed(request.results as? [VNRecognizedTextObservation])
 
         if lines.isEmpty && collected.isEmpty {
             setTip("没读到文字，请靠近一点，把号码区对准框内")
@@ -535,28 +612,43 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         }
 
         var frameSigs: [String] = []
+        var grew = false
         for l in lines {
-            let sig = String(l.filter { $0.isNumber })
+            let sig = String(l.text.filter { $0.isNumber })
             guard sig.count >= 4 else { continue }
             frameSigs.append(sig)
-            if !collected.contains(where: { $0.sig == sig }) {
-                collected.append((sig, l))
+            // 位置去重：找纵向最接近的已有行（同一行带）→ 认定是同一注，只保留数字更多的那份，不再追加
+            var bestIdx: Int?
+            var bestDelta = CGFloat.greatestFiniteMagnitude
+            for (i, c) in collected.enumerated() {
+                let d = abs(c.midY - l.midY)
+                if d < max(c.height, l.height) && d < bestDelta {
+                    bestDelta = d
+                    bestIdx = i
+                }
+            }
+            if let i = bestIdx {
+                if sig.count > collected[i].sig.count {
+                    collected[i] = (sig, l.text, l.midY, l.height)
+                }
+            } else {
+                collected.append((sig, l.text, l.midY, l.height))
+                grew = true
             }
         }
 
-        // 帧间稳定性：本帧的行集合与上一帧完全相同 → 稳定计数 +1
-        let frameSig = frameSigs.joined(separator: "|")
-        if frameSig == lastFrameSig && !frameSig.isEmpty {
-            stableStreak += 1
+        // 上一帧的行里，如果有一半以上在本帧消失了，说明这一帧读到的东西比上一帧少，不算“读全了”
+        let covered = frameSigs.count >= collected.count
+        if grew || !covered || frameSigs.isEmpty {
+            noGrowStreak = 0
         } else {
-            lastFrameSig = frameSig
-            stableStreak = 0
+            noGrowStreak += 1
         }
 
         let strongCount = collected.filter { $0.sig.count >= 6 }.count
 
-        // 收工：已读到至少一行完整号码，且连续 2 帧读到完全相同的行集合（框内读全了）
-        if (strongCount > 0 && stableStreak >= 1) || (timeout && !collected.isEmpty) {
+        // 收工：读到过完整号码 + 连续 2 帧行数不再增长且本帧覆盖全部累积行（票读全了就走，不熬 6 秒）
+        if (strongCount > 0 && noGrowStreak >= 2) || (timeout && !collected.isEmpty) {
             succeed(with: collected.map { $0.text })
             return
         }
@@ -567,7 +659,11 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         }
 
         if strongCount == 0 {
-            setTip("号码还不完整，再靠近一点、让号码占满框")
+            if abs(tiltAngle) > 0.052 {
+                setTip("票面已自动转正 \(Int(abs(tiltAngle) * 180 / Double.pi))°，继续补全…")
+            } else {
+                setTip("号码还不完整，再靠近一点、让号码占满框")
+            }
         } else {
             setTip("已读到 \(collected.count) 行，继续补全…")
         }
@@ -576,7 +672,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     /// 把 Vision 的文本块按“同一视觉行”合并：
     /// 垂直区间重叠 ≥ 较小行高的 50% → 同一行，按 x 从左到右用空格拼起来。
     /// 用重叠而不是“y 中心差”，是因为票面倾斜时同一行左右两端的中心 y 会差出半行高。
-    private func mergeVisualLines(_ obs: [VNRecognizedTextObservation]?) -> [String] {
+    private func mergeVisualLinesDetailed(_ obs: [VNRecognizedTextObservation]?) -> [VisualLine] {
         guard let obs = obs, !obs.isEmpty else { return [] }
         var items: [(box: CGRect, text: String)] = []
         for o in obs {
@@ -603,8 +699,18 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
             if !placed { groups.append([it]) }
         }
         return groups.map { g in
-            g.sorted { $0.box.minX < $1.box.minX }.map { $0.text }.joined(separator: " ")
+            let ys = g.map { $0.box.midY }
+            let hs = g.map { $0.box.height }
+            let text = g.sorted { $0.box.minX < $1.box.minX }.map { $0.text }.joined(separator: " ")
+            return VisualLine(text: text,
+                              midY: ys.reduce(0, +) / CGFloat(max(g.count, 1)),
+                              height: hs.max() ?? 0.02)
         }
+    }
+
+    /// 只要文本的版本（照片路径用）
+    private func mergeVisualLines(_ obs: [VNRecognizedTextObservation]?) -> [String] {
+        mergeVisualLinesDetailed(obs).map { $0.text }
     }
 
     // MARK: - 抓帧（照片）路径
