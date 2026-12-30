@@ -84,6 +84,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     private var tunePanel: UIView?
     private let tuneBackdrop = UIControl()
     private var tuneSwitches: [UISwitch] = []
+    private var okFxControl: UISegmentedControl?
 
     private let photoOutput = AVCapturePhotoOutput()
     private var photoReady = false
@@ -129,6 +130,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         for it in Self.tuneItems {
             UserDefaults.standard.register(defaults: [it.key: it.def])
         }
+        UserDefaults.standard.register(defaults: [Self.okFxKey: 0])
         buildUI()
         applyModeUI()
         requestPermission()
@@ -266,13 +268,33 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         TuneItem(tag: 4, key: "luckyscan.tune.scaleUp", title: "展开 1.5×", def: false),
         TuneItem(tag: 5, key: "luckyscan.tune.docSeg", title: "文档分割找边", def: false),
         TuneItem(tag: 6, key: "luckyscan.tune.multiAngle", title: "无票边多角度兜底", def: false),
-        TuneItem(tag: 7, key: "luckyscan.tune.showDiag", title: "显示耗时信息", def: true),
-        TuneItem(tag: 8, key: "luckyscan.tune.flash", title: "成功时闪一下", def: false)
+        TuneItem(tag: 7, key: "luckyscan.tune.showDiag", title: "显示耗时信息", def: true)
     ]
+    /// 成功动效：0=无（甲） 1=填充 2=放大 3=填充放大（4 档单选，跨启动保留）
+    private static let okFxKey = "luckyscan.tune.okFx"
+    private static let okFxTitles = ["无", "填充", "放大", "填充放大"]
 
     private static func tuneFlag(_ tag: Int) -> Bool {
         guard let it = tuneItems.first(where: { $0.tag == tag }) else { return false }
         return UserDefaults.standard.bool(forKey: it.key)
+    }
+
+    private static func okFx() -> Int {
+        let v = UserDefaults.standard.integer(forKey: okFxKey)
+        return (0...3).contains(v) ? v : 0
+    }
+
+    private static var okFxSuffix: String {
+        switch okFx() {
+        case 1: return " · 填充"
+        case 2: return " · 放大"
+        case 3: return " · 填充放大"
+        default: return ""
+        }
+    }
+
+    private static var okFxMinWait: TimeInterval {
+        okFx() == 0 ? 0.30 : 0.45
     }
 
     private func buildTunePanel() {
@@ -321,6 +343,41 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
             stack.addArrangedSubview(row)
             tuneSwitches.append(sw)
         }
+        // 原第 8 个开关「成功时闪一下」换成「成功动效」四档分段：无 / 填充 / 放大 / 填充放大
+        if let lastRow = tuneSwitches.last?.superview, lastRow.superview === stack {
+            stack.setCustomSpacing(8, after: lastRow)
+        }
+        let sep = UIView()
+        sep.backgroundColor = UIColor(white: 1, alpha: 0.10)
+        sep.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        stack.addArrangedSubview(sep)
+        stack.setCustomSpacing(8, after: sep)
+
+        let fxTitle = UILabel()
+        fxTitle.text = "成功动效"
+        fxTitle.textColor = .white
+        fxTitle.font = .systemFont(ofSize: 13, weight: .medium)
+        stack.addArrangedSubview(fxTitle)
+        stack.setCustomSpacing(6, after: fxTitle)
+
+        let seg = UISegmentedControl(items: Self.okFxTitles)
+        seg.selectedSegmentIndex = Self.okFx()
+        seg.heightAnchor.constraint(equalToConstant: 32).isActive = true
+        let normalAttrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: 9, weight: .regular),
+            .foregroundColor: UIColor.white
+        ]
+        let selectedAttrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: 9, weight: .semibold),
+            .foregroundColor: UIColor.white
+        ]
+        seg.setTitleTextAttributes(normalAttrs, for: .normal)
+        seg.setTitleTextAttributes(selectedAttrs, for: .selected)
+        seg.addTarget(self, action: #selector(okFxChanged(_:)), for: .valueChanged)
+        stack.addArrangedSubview(seg)
+        stack.setCustomSpacing(6, after: seg)
+        okFxControl = seg
+
         let hint = UILabel()
         hint.text = "长按右上角 ⚙ 恢复默认"
         hint.textColor = UIColor(white: 1, alpha: 0.55)
@@ -360,6 +417,10 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         UserDefaults.standard.set(sw.isOn, forKey: it.key)
     }
 
+    @objc private func okFxChanged(_ seg: UISegmentedControl) {
+        UserDefaults.standard.set(seg.selectedSegmentIndex, forKey: Self.okFxKey)
+    }
+
     @objc private func longPressGear(_ g: UILongPressGestureRecognizer) {
         guard g.state == .began else { return }
         for it in Self.tuneItems {
@@ -368,6 +429,8 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         for sw in tuneSwitches {
             if let it = Self.tuneItems.first(where: { $0.tag == sw.tag }) { sw.isOn = it.def }
         }
+        UserDefaults.standard.set(0, forKey: Self.okFxKey)
+        okFxControl?.selectedSegmentIndex = 0
         tapBackdrop()
         setTip("参数已恢复默认")
     }
@@ -519,7 +582,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     }
 
     private func layoutOverlay() {
-        guard view.bounds.width > 0 else { return }
+        guard view.bounds.width > 0, !done else { return }   // 成功后不再重排，避免打断成功动效的 transform
         let hole = guideRect()
 
         // 直角框：遮罩洞、细边框都不带圆角，四角 L 形描边单独贴上去
@@ -573,11 +636,23 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         scanLayer.add(a, forKey: "scan")
     }
 
+    /// 绕超层里的指定点 center 缩放（layer.transform 是绕自身 anchorPoint 生效，这里补一个平移分量）
+    private func scaleTransform(for layer: CALayer, around center: CGPoint, scale s: CGFloat) -> CATransform3D {
+        let p = layer.position
+        let t = CATransform3DMakeTranslation((1 - s) * (center.x - p.x), (1 - s) * (center.y - p.y), 0)
+        return CATransform3DConcat(t, CATransform3DMakeScale(s, s, 1))
+    }
+
     /// 识别成功：两框统一变绿、线宽都 2、光带隐藏，不做位移缩放（甲方案）；
-    /// 开「成功时闪一下」则加一次透明度 1→0.65→1（0.18 秒）的轻闪（乙方案），有反馈但不挪位置
+    /// ⚙「成功动效」可叠加：1=填充（框内绿 15% 闪一次 0.3s）、2=放大（遮罩洞+框+四角+填充整块 scale 1.04 0.18s）、
+    /// 3=填充+放大（两者同时开始，总 0.3s）
     private func markSuccess() {
         scanLayer.removeAllAnimations()
         scanLayer.opacity = 0
+        let hole = guideRect()
+        let c = CGPoint(x: hole.midX, y: hole.midY)
+        let fx = Self.okFx()
+
         CATransaction.begin()
         CATransaction.setAnimationDuration(0.18)
         cornerLayer.strokeColor = okTint.cgColor
@@ -585,16 +660,30 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         boxLayer.lineWidth = 2
         cornerLayer.lineWidth = 2
         cornerLayer.transform = CATransform3DIdentity
-        CATransaction.commit()
-        if Self.tuneFlag(8) {
-            let pulse = CAKeyframeAnimation(keyPath: "opacity")
-            pulse.values = [1.0, 0.65, 1.0]
-            pulse.keyTimes = [0, 0.5, 1]
-            pulse.duration = 0.18
-            boxLayer.add(pulse, forKey: "okFlash")
-            cornerLayer.add(pulse, forKey: "okFlash")
+        dimLayer.transform = CATransform3DIdentity
+        if fx == 2 || fx == 3 {
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+            let s: CGFloat = 1.04
+            dimLayer.transform = scaleTransform(for: dimLayer, around: c, scale: s)
+            boxLayer.transform = scaleTransform(for: boxLayer, around: c, scale: s)
+            cornerLayer.transform = scaleTransform(for: cornerLayer, around: c, scale: s)
         }
-        tipLabel.text = "识别成功"
+        CATransaction.commit()
+
+        if fx == 1 || fx == 3 {
+            let fill = CAKeyframeAnimation(keyPath: "fillColor")
+            fill.values = [
+                UIColor.clear.cgColor,
+                okTint.withAlphaComponent(0.15).cgColor,
+                UIColor.clear.cgColor
+            ]
+            fill.keyTimes = [0, 0.5, 1]
+            fill.duration = 0.30
+            fill.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            boxLayer.add(fill, forKey: "okFill")
+        }
+
+        tipLabel.text = "识别成功" + Self.okFxSuffix
         tipLabel.textColor = okTint
     }
 
@@ -1337,11 +1426,11 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         stopSessionIfNeeded()
         let wait: TimeInterval
         if let d = diag, !d.isEmpty {
-            tipLabel.text = "识别成功 · \(d)"
+            tipLabel.text = "识别成功 · \(d)" + Self.okFxSuffix
             tipLabel.textColor = okTint
             wait = 1.0
         } else {
-            wait = 0.30
+            wait = Self.okFxMinWait   // 有动效（填充/放大/填充放大，最长 0.3s）时至少停 0.45s，保证播完
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
             self.dismiss(animated: true) {
