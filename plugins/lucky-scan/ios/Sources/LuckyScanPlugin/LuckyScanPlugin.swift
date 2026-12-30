@@ -266,7 +266,8 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         TuneItem(tag: 4, key: "luckyscan.tune.scaleUp", title: "展开 1.5×", def: false),
         TuneItem(tag: 5, key: "luckyscan.tune.docSeg", title: "文档分割找边", def: false),
         TuneItem(tag: 6, key: "luckyscan.tune.multiAngle", title: "无票边多角度兜底", def: false),
-        TuneItem(tag: 7, key: "luckyscan.tune.showDiag", title: "显示耗时信息", def: true)
+        TuneItem(tag: 7, key: "luckyscan.tune.showDiag", title: "显示耗时信息", def: true),
+        TuneItem(tag: 8, key: "luckyscan.tune.flash", title: "成功时闪一下", def: false)
     ]
 
     private static func tuneFlag(_ tag: Int) -> Bool {
@@ -572,7 +573,8 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         scanLayer.add(a, forKey: "scan")
     }
 
-    /// 识别成功：描边与光带转亮绿、框轻微放大，然后由调用方延时收相机
+    /// 识别成功：两框统一变绿、线宽都 2、光带隐藏，不做位移缩放（甲方案）；
+    /// 开「成功时闪一下」则加一次透明度 1→0.65→1（0.18 秒）的轻闪（乙方案），有反馈但不挪位置
     private func markSuccess() {
         scanLayer.removeAllAnimations()
         scanLayer.opacity = 0
@@ -580,9 +582,18 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         CATransaction.setAnimationDuration(0.18)
         cornerLayer.strokeColor = okTint.cgColor
         boxLayer.strokeColor = okTint.cgColor
-        boxLayer.lineWidth = 2.5
-        cornerLayer.transform = CATransform3DMakeScale(1.04, 1.04, 1)
+        boxLayer.lineWidth = 2
+        cornerLayer.lineWidth = 2
+        cornerLayer.transform = CATransform3DIdentity
         CATransaction.commit()
+        if Self.tuneFlag(8) {
+            let pulse = CAKeyframeAnimation(keyPath: "opacity")
+            pulse.values = [1.0, 0.65, 1.0]
+            pulse.keyTimes = [0, 0.5, 1]
+            pulse.duration = 0.18
+            boxLayer.add(pulse, forKey: "okFlash")
+            cornerLayer.add(pulse, forKey: "okFlash")
+        }
         tipLabel.text = "识别成功"
         tipLabel.textColor = okTint
     }
@@ -1180,7 +1191,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     }
 
     /// 透视资格闸（只管要不要尝试透视展开；被拒只是不做透视，旋转照旧）：
-    /// 角离画面边 0.5%、面积 ≥ 8%、长短边比 1.3–4.5、置信度 ≥ 0.5。通过返回 nil，被拒返回原因。
+    /// 角离画面边 0.5%、面积 ≥ 8%、长短边比 1.1–5.0（短票 1.24–1.29、长票 3.86 都过）、置信度 ≥ 0.5。通过返回 nil，被拒返回原因。
     private func perspectiveGate(_ o: VNRectangleObservation, extent: CGRect) -> String? {
         let n = [o.topLeft, o.topRight, o.bottomRight, o.bottomLeft]
         if n.contains(where: { $0.x < 0.005 || $0.x > 0.995 || $0.y < 0.005 || $0.y > 0.995 }) { return "角贴边" }
@@ -1195,7 +1206,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         let g1 = (edge(0) + edge(2)) / 2
         let g2 = (edge(1) + edge(3)) / 2
         let ratio = max(g1, g2) / max(min(g1, g2), 0.0001)
-        if ratio < 1.3 || ratio > 4.5 { return String(format: "比例 %.1f", ratio) }
+        if ratio < 1.1 || ratio > 5.0 { return String(format: "比例 %.1f", ratio) }
         if o.confidence < 0.5 { return String(format: "置信 %.2f", o.confidence) }
         return nil
     }
