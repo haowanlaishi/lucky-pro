@@ -130,7 +130,11 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         for it in Self.tuneItems {
             UserDefaults.standard.register(defaults: [it.key: it.def])
         }
-        UserDefaults.standard.register(defaults: [Self.okFxKey: 0])
+        UserDefaults.standard.register(defaults: [Self.okFxKey: Self.okFxDefault])
+        // 旧版存的 0（无）或非法值 → 迁移到默认档「填充放大」
+        if !(1...3).contains(UserDefaults.standard.integer(forKey: Self.okFxKey)) {
+            UserDefaults.standard.set(Self.okFxDefault, forKey: Self.okFxKey)
+        }
         buildUI()
         applyModeUI()
         requestPermission()
@@ -270,9 +274,10 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         TuneItem(tag: 6, key: "luckyscan.tune.multiAngle", title: "无票边多角度兜底", def: false),
         TuneItem(tag: 7, key: "luckyscan.tune.showDiag", title: "显示耗时信息", def: true)
     ]
-    /// 成功动效：0=无（甲） 1=填充 2=放大 3=填充放大（4 档单选，跨启动保留）
+    /// 成功动效：1=填充 2=放大 3=填充放大（3 档单选，跨启动保留；旧值 0/未设置 → 默认 3=填充放大）
     private static let okFxKey = "luckyscan.tune.okFx"
-    private static let okFxTitles = ["无", "填充", "放大", "填充放大"]
+    private static let okFxDefault = 3
+    private static let okFxTitles = ["填充", "放大", "填充放大"]
 
     private static func tuneFlag(_ tag: Int) -> Bool {
         guard let it = tuneItems.first(where: { $0.tag == tag }) else { return false }
@@ -281,7 +286,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
 
     private static func okFx() -> Int {
         let v = UserDefaults.standard.integer(forKey: okFxKey)
-        return (0...3).contains(v) ? v : 0
+        return (1...3).contains(v) ? v : okFxDefault
     }
 
     private static var okFxSuffix: String {
@@ -293,8 +298,23 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         }
     }
 
-    private static var okFxMinWait: TimeInterval {
-        okFx() == 0 ? 0.30 : 0.45
+    /// 是否至少识别到 1 注「号码样子」的行（原生只按形状粗判，不做彩种/模式/查重）：
+    /// 先剔掉明显是票面信息的行（日期、期号、金额、长编号、电话等），
+    /// 再看剩余行有没有任意一行数字字符数 ≥ 7（双色球 6+1、大乐透 5+2 都是 14 位，七星彩 7 位，复式更多）
+    private static func hasBetLine(_ lines: [String]) -> Bool {
+        let noiseKeys = ["期", "元", "合计", "日期", "开奖", "销售", "截止", "地址", "电话", "终端", "流水", "编号", "票号", "密码", "金额", "门店", "站点"]
+        let dateRe = #"\d{4}\s*[-./年]\s*\d{1,2}\s*[-./月]\s*\d{1,2}"#
+        let longRe = #"\d{8,}"#
+        for raw in lines {
+            let half = raw.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? raw
+            let s = half.replacingOccurrences(of: " ", with: "")
+            if noiseKeys.contains(where: { s.contains($0) }) { continue }
+            if s.range(of: dateRe, options: .regularExpression) != nil { continue }
+            if s.range(of: longRe, options: .regularExpression) != nil { continue }
+            let digits = s.unicodeScalars.filter { CharacterSet.decimalDigits.contains($0) }.count
+            if digits >= 7 { return true }
+        }
+        return false
     }
 
     private func buildTunePanel() {
@@ -361,7 +381,8 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         stack.setCustomSpacing(6, after: fxTitle)
 
         let seg = UISegmentedControl(items: Self.okFxTitles)
-        seg.selectedSegmentIndex = Self.okFx()
+        seg.selectedSegmentIndex = Self.okFx() - 1
+        seg.selectedSegmentTintColor = tint      // 选中段青绿底 + 白字（反色，修掉选中段白底白字看不见）
         seg.heightAnchor.constraint(equalToConstant: 32).isActive = true
         let normalAttrs: [NSAttributedString.Key: Any] = [
             .font: UIFont.systemFont(ofSize: 9, weight: .regular),
@@ -418,7 +439,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     }
 
     @objc private func okFxChanged(_ seg: UISegmentedControl) {
-        UserDefaults.standard.set(seg.selectedSegmentIndex, forKey: Self.okFxKey)
+        UserDefaults.standard.set(seg.selectedSegmentIndex + 1, forKey: Self.okFxKey)
     }
 
     @objc private func longPressGear(_ g: UILongPressGestureRecognizer) {
@@ -429,8 +450,8 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         for sw in tuneSwitches {
             if let it = Self.tuneItems.first(where: { $0.tag == sw.tag }) { sw.isOn = it.def }
         }
-        UserDefaults.standard.set(0, forKey: Self.okFxKey)
-        okFxControl?.selectedSegmentIndex = 0
+        UserDefaults.standard.set(Self.okFxDefault, forKey: Self.okFxKey)
+        okFxControl?.selectedSegmentIndex = Self.okFxDefault - 1
         tapBackdrop()
         setTip("参数已恢复默认")
     }
@@ -1417,20 +1438,24 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         return ang
     }
 
-    /// 实时、抓帧两条路径共用的收工动作；diag 非空时在 tip 上显示诊断并多停 0.7 秒让人看清
+    /// 实时、抓帧两条路径共用的收工动作；diag 非空时在 tip 上显示诊断并多停 0.7 秒让人看清。
+    /// 只有识别到 ≥1 注号码（hasBetLine）才走 markSuccess 的变绿/动效；没有号码时框和四角保持原样、不变绿、不缩放
     private func succeed(with lines: [String], diag: String? = nil) {
         guard !done else { return }
         done = true
         cancelAutoShot()
-        markSuccess()
+        let hasBet = Self.hasBetLine(lines)
+        if hasBet { markSuccess() }
         stopSessionIfNeeded()
         let wait: TimeInterval
         if let d = diag, !d.isEmpty {
-            tipLabel.text = "识别成功 · \(d)" + Self.okFxSuffix
-            tipLabel.textColor = okTint
+            tipLabel.text = hasBet ? ("识别成功 · \(d)" + Self.okFxSuffix) : "没识别到号码 · \(d)"
+            tipLabel.textColor = hasBet ? okTint : .white
             wait = 1.0
         } else {
-            wait = Self.okFxMinWait   // 有动效（填充/放大/填充放大，最长 0.3s）时至少停 0.45s，保证播完
+            tipLabel.text = hasBet ? ("识别成功" + Self.okFxSuffix) : "没识别到号码"
+            tipLabel.textColor = hasBet ? okTint : .white
+            wait = 0.45   // 有动效（最长 0.3s）时保证播完
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
             self.dismiss(animated: true) {
