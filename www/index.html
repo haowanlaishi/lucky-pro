@@ -4018,12 +4018,21 @@ function scnCutN(digits, n, min, max){
   })(0, []);
   return sols.length===1 ? sols[0] : null;
 }
+// 6.32：全角数字/符号归一；横线统一成 '-'（供合并与解析用）
+function scnHalf(t){
+  return String(t||'')
+    .replace(/[\uFF10-\uFF19]/g, c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0))
+    .replace(/＋/g,'+')
+    .replace(/[－—–]/g,'-')
+    .replace(/：/g,':')
+    .replace(/，/g,',');
+}
 // 一行文本 → {ok,nums,bets,multi,note}；空格漏掉时靠「整两位切 / 唯一解回溯」兜住
 // 6.29：进解析前先做票面清洗 —— 圈号编号、分区标签、倍投尾巴、横线当分隔、复式双括号
+// 6.32：按实际票面重定规则 —— 双色球横线分前后区（+ 只是号间连接符，甘肃复式）、七星彩兼容后区 10–14
 function scnParse(line, type){
   const cfg=LOT[type], fg=cfg.groups[0], bg=cfg.groups[1];
-  let s=String(line||'');
-  s=s.replace(/[\uFF10-\uFF19]/g, c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0));
+  let s=scnHalf(line);
   s=s.replace(/＋/g,'+');
 
   // 复式票面：先摘出两组【…】（也认 [..]），分别当前区/后区
@@ -4040,7 +4049,7 @@ function scnParse(line, type){
 
   s=s.replace(/[，、,；;：:\|｜=＝]/g,' ');
   s=s.replace(/复式\s*\d+\s*\+\s*\d+/g,' ');
-  s=s.replace(/(双色球|大乐透|七星彩|单式|复式|追加|号码)/g,' ');
+  s=s.replace(/(双色球|大乐透|七星彩|7星彩|单式票?|复式票?|胆拖票?|定位复式票?|追加|号码)/g,' ');
   // 分区标签（只认两字词，不动单个红/蓝）
   s=s.replace(/(红球区|蓝球区|红球|蓝球|红区|蓝区|前区|后区)/g,' ');
   // 倍投尾巴
@@ -4051,15 +4060,15 @@ function scnParse(line, type){
   s=s.replace(/^[\s\u2460-\u24FF\u3251-\u325F\u32B1-\u32BF]+/,'');
   s=s.replace(/^\d{1,2}[.．、>＞)）]\s*/,'');
   s=s.replace(/^[A-Za-z][.．、>＞)）]\s*/,'');
-  // 没有 + 时，把第一个孤立的横线当分隔（双色球票面是 6 红 - 1 蓝）
-  if(!s.includes('+')){
-    s=s.replace(/(\s)[-—–]{1,4}(\s)/, '$1+$2');
-  }
-
   if(type==='qxc'){
-    const d=(s.replace(/\D/g,'')).split('').map(Number);
-    if(d.length!==fg.count+bg.count) return {ok:false, note:'位数不对（要 7 位）'};
-    return {ok:true, nums:{orange:d.slice(0,fg.count), blue:[d[fg.count]]}, bets:1, multi:false, note:''};
+    /* 6.32：七星彩单式 —— 前 6 位各 1 个数字，第 7 位后区 0–14（10–14 是两位数）。
+       去掉非数字后：7 位 → 前 6 位逐位 + 最后 1 位；8 位 → 前 6 位逐位 + 最后两位拼成后区 */
+    const ds=s.replace(/\D/g,'');
+    if(ds.length!==7 && ds.length!==8) return {ok:false, note:'位数不对（要 7 位）'};
+    const f=ds.slice(0,fg.count).split('').map(Number);
+    const b=Number(ds.length===8 ? ds.slice(fg.count) : ds[fg.count]);
+    if(b<bg.min || b>bg.max) return {ok:false, note:'后区超出范围'};
+    return {ok:true, nums:{orange:f, blue:[b]}, bets:1, multi:false, note:''};
   }
   const toks=ss=>{
     const out=[];
@@ -4082,6 +4091,14 @@ function scnParse(line, type){
     if(f.indexOf(-1)>=0) f=scnCutN(brF, fg.count, fg.min, fg.max);
     if(b && b.indexOf(-1)>=0) b=scnCutN(brB, bg.count, bg.min, bg.max);
     if(f && b){ front=f; back=b; }
+  }else if(type==='ssq' && s.indexOf('-')>=0){
+    /* 6.32：双色球票面用横线分前后区（6 红 - 1 蓝 / 甘肃复式 02+03+…+33 - 07），
+       '+' 只是号间连接符，不当分隔 */
+    const cut=s.indexOf('-');
+    const left=s.slice(0,cut), right=s.slice(cut+1);
+    front=toks(left); back=toks(right);
+    if(front.indexOf(-1)>=0) front=scnCutN((left.match(/\d/g)||[]).join(''), fg.count, fg.min, fg.max);
+    if(back.indexOf(-1)>=0)  back=scnCutN((right.match(/\d/g)||[]).join(''), bg.count, bg.min, bg.max);
   }else{
     const plus=s.split('+');
     if(plus.length>1){
@@ -4113,10 +4130,14 @@ function scnParse(line, type){
   };
 
   let res=finish(front, back);
-  if(res===null){
-    // 撞车重试：圈号/编号被读成号码导致第一个号重复时，去掉前区第一个号再试一次，只试一次
-    res=finish((front||[]).slice(1), back);
-    if(res && res.ok){ res.fixed=true; res.note='已按去重修正，请核对'; }
+  if(res===null || (!res.ok && front && front.length===fg.count+1)){
+    // 撞车重试 / 前区多粘一个数字（圈号 ① 被读成 0 等）：去掉前区第一个号再试一次，只试一次
+    const retry=finish((front||[]).slice(1), back);
+    if(retry && retry.ok){
+      retry.fixed=true;
+      retry.note='已按去重修正，请核对';
+      return retry;
+    }
   }
   if(res===null) return {ok:false, note:'有重复号'};
   return res;
@@ -4133,6 +4154,9 @@ function scnNoise(line){
   if(/第\s*\d+\s*期/.test(t)) return true;
   if(/\d{8,}/.test(t)) return true;
   if(/(元|金额|合计|店|编号|流水|截止|开奖|销售|密码|终端|票号|地址|电话)/.test(t)) return true;
+  /* 6.32：新增票面噪声 —— 体彩/福彩标题、玩法、投注方式、特征码等 */
+  if(/^[0-9A-Fa-f]{4}(-[0-9A-Fa-f]{4}){3,}$/.test(t.replace(/\s+/g,''))) return true;
+  if(/(投注|玩法|定位|复式|单式|胆拖|福利彩票|管理中心|体育彩票|体彩|福彩|超级|7星彩|验票|特征码)/.test(t)) return true;
   return false;
 }
 function scnText(row){
@@ -4149,6 +4173,129 @@ function scnInRecords(type, nums){
     (kf+'='+(it.numbers[kf]||[]).join(',')+'|'+kb+'='+(it.numbers[kb]||[]).join(','))===key);
   return hit(state.list) || hit(state.starList);
 }
+// 6.32：判断一行是不是「纯号码行」（数字/空格/+/横线/倍投尾巴），用于跨行合并
+function scnIsNumish(t){
+  const s=scnHalf(t).replace(/\[[^\]]*\]/g,' ').replace(/\d+\s*倍/g,' ');
+  if(!/\d/.test(s)) return false;
+  return /^[\d\s+\-]+$/.test(s);
+}
+// 6.32：解析前把同一投注块的连续多行拼成一条逻辑行（按彩种 + 票面标签识别）；
+// 实际票面：双色球甘肃版（红球+连接跨行，— 分蓝球；玩法:胆拖；红球:/蓝球: 双行）、
+// 大乐透（复式票 / 前区…续行 / 后区…；胆拖票 / 前区胆・前区拖・后区胆・后区拖）、七星彩定位复式（第①位…第⑦位）
+function scnAssemble(lines, type){
+  const out=[];
+  const L=lines.map(x=>String(x||'').trim()).filter(Boolean);
+  const H=s=>scnHalf(s).trim();
+  const join=a=>a.join(' ').replace(/\s+/g,' ').trim();
+  const labelRe=/^(前区|后区)\s*(胆|拖)?\s*[:：]?\s*(.*)$/;
+  const danRe=/^(前区|后区)\s*(胆|拖)\s*[:：]?\s*(.*)$/;
+  const posRe=/^第\s*[①-⑳1-7一二三四五六七]\s*位\s*[:：]?\s*(.*)$/;
+  const redRe=/^(红球|红区)\s*[:：]?\s*\d/;
+  const blueRe=/^(蓝球|蓝区)\s*[:：]?\s*\d/;
+  let i=0;
+  while(i<L.length){
+    const raw=L[i], h=H(raw);
+    if(type==='ssq'){
+      // 红球:/蓝球: 双行版式 → 合成一条（红 - 蓝）
+      if(redRe.test(h)){
+        let j=i+1;
+        while(j<L.length && j<=i+2 && !blueRe.test(H(L[j]))) j++;
+        if(j<L.length && j<=i+2 && blueRe.test(H(L[j]))){
+          const rp=h.replace(/^(红球|红区)\s*[:：]?\s*/,'').trim();
+          const bp=H(L[j]).replace(/^(蓝球|蓝区)\s*[:：]?\s*/,'').trim();
+          out.push({raw:(raw+' '+L[j]).replace(/\s+/g,' ').trim(), line:rp+' - '+bp, kind:'ssqMulti'});
+          i=j+1; continue;
+        }
+      }
+      // 玩法:胆拖 → 合并号码行，标「暂不支持」
+      if(/^玩法\s*[:：]?\s*胆拖/.test(h)){
+        let j=i+1, buf=[];
+        while(j<L.length && scnIsNumish(L[j])){ buf.push(L[j]); j++; }
+        out.push({raw:join(buf)||raw, line:'', kind:'dantuo'});
+        i=(j>i)?j:i+1; continue;
+      }
+      // 玩法:复式 → 合并号码行成复式
+      if(/^玩法\s*[:：]?\s*复式/.test(h)){
+        let j=i+1, buf=[];
+        while(j<L.length && scnIsNumish(L[j])){ buf.push(L[j]); j++; }
+        out.push({raw:join(buf)||raw, line:join(buf), kind:'ssqMulti'});
+        i=(j>i)?j:i+1; continue;
+      }
+      // 兜底：没读到「玩法:复式」时，形如 02+03+… - 07 的行块（多行拼起来同时有 + 和 -，非圈号行）也当复式合并
+      if(scnIsNumish(raw) && h.indexOf('+')>=0 && !/^[\s\u2460-\u24FF]/.test(raw)){
+        let j=i, buf=[];
+        while(j<L.length && scnIsNumish(L[j])){ buf.push(L[j]); j++; }
+        const joined=join(buf);
+        if(H(joined).indexOf('+')>=0 && H(joined).indexOf('-')>=0){
+          out.push({raw:joined, line:joined, kind:'ssqMulti'});
+          i=j; continue;
+        }
+      }
+      out.push({raw, line:raw, kind:'normal'});
+      i++; continue;
+    }
+    if(type==='dlt'){
+      // 胆拖票 / 前区胆 / 前区拖 / 后区胆 / 后区拖 → 合并标「暂不支持」
+      if(/胆拖票/.test(h) || danRe.test(h)){
+        let j=i, buf=[];
+        while(j<L.length){
+          const hh=H(L[j]);
+          if(j===i || /胆拖票/.test(hh) || danRe.test(hh) || labelRe.test(hh) || scnIsNumish(L[j])){ buf.push(L[j]); j++; continue; }
+          break;
+        }
+        out.push({raw:join(buf), line:'', kind:'dantuo'});
+        i=j; continue;
+      }
+      // 复式票 / 前区… 后区… 块 → 拼成「前区号码 + 后区号码」
+      if(/^复式票/.test(h) || labelRe.test(h)){
+        let j=i, buf=[];
+        while(j<L.length){
+          const hh=H(L[j]);
+          if(j===i || /^复式票/.test(hh) || labelRe.test(hh) || scnIsNumish(L[j])){ buf.push(L[j]); j++; continue; }
+          break;
+        }
+        let mode='', F=[], B=[];
+        const take=rest=>{
+          (rest.match(/\d+/g)||[]).forEach(t=>{
+            const arr=(mode==='B')?B:F;
+            if(t.length<=2) arr.push(Number(t));
+            else if(t.length%2===0) (t.match(/\d{2}/g)||[]).forEach(x=>arr.push(Number(x)));
+            else arr.push(-1);
+          });
+        };
+        buf.forEach(ln=>{
+          const hh=H(ln);
+          if(/^复式票/.test(hh)) return;
+          const m=hh.match(/^(前区|后区)\s*(?:胆|拖)?\s*[:：]?\s*(.*)$/);
+          if(m){ mode=(m[1]==='前区')?'F':'B'; take(m[2]||''); return; }
+          take(hh);
+        });
+        if(F.length>=2 && B.length>=1 && F.indexOf(-1)<0 && B.indexOf(-1)<0){
+          out.push({raw:join(buf), line:F.join(' ')+' + '+B.join(' '), kind:'dltMulti'});
+        }else{
+          buf.forEach(x=>out.push({raw:x, line:x, kind:'normal'}));
+        }
+        i=j; continue;
+      }
+      out.push({raw, line:raw, kind:'normal'});
+      i++; continue;
+    }
+    if(type==='qxc'){
+      // 定位复式：第①位…第⑦位 的行块 → 合并标「暂不支持」
+      if(posRe.test(h)){
+        let j=i, buf=[];
+        while(j<L.length && (posRe.test(H(L[j])) || scnIsNumish(L[j]))){ buf.push(L[j]); j++; }
+        out.push({raw:join(buf), line:'', kind:'qxcPos'});
+        i=j; continue;
+      }
+      out.push({raw, line:raw, kind:'normal'});
+      i++; continue;
+    }
+    out.push({raw, line:raw, kind:'normal'});
+    i++;
+  }
+  return out;
+}
 function scnRun(lines){
   scnState.type=state.type;
   scnState.mode=state.mode;   // 6.30：面板严格跟随当前选号模式
@@ -4158,9 +4305,17 @@ function scnRun(lines){
   const seen={};
   hcLoad().catch(()=>{});
   const gk=LOT[scnState.type].groups;
-  lines.forEach(line=>{
-    const p=scnParse(line, scnState.type);
+  const blocks=scnAssemble(lines, scnState.type);   // 6.32：先把跨行块合并成逻辑行
+  blocks.forEach(blk=>{
+    const line=blk.raw;
     const row={raw:line, text:line, ok:false, noise:false, checked:false, selectable:false, tag:'', cls:'bad', nums:null, bets:0, multi:false};
+    // 6.32：胆拖 / 七星彩定位复式 —— 识别出来但标灰、不可勾
+    if(blk.kind==='dantuo' || blk.kind==='qxcPos'){
+      row.text=(blk.kind==='dantuo')?'胆拖票':'定位复式';
+      row.tag='暂不支持'; row.cls='bad'; row.reject=true; row.unsupported=true;
+      scnState.rows.push(row); return;
+    }
+    const p=scnParse(blk.line, scnState.type);
     // 6.30：严格分模式 —— 单式模式只收单注，复式模式只收复式注；不符的显示出来但禁勾
     if(p.ok && p.multi!==(scnState.mode==='multi')){
       row.nums=p.nums; row.bets=p.bets; row.text=scnText(row);
