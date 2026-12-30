@@ -306,6 +306,20 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 /* 6.12：来源标签（近五期 / 筛选・类别）统一青绿，绝对定位贴左上角，不占一行、不撑高卡片 */
 .rec-tag{position:absolute;left:6px;top:3px;z-index:10;display:inline-block;font-size:10px;line-height:15px;font-weight:bold;color:#1b6b62;background:#e7f6f4;border:1px solid #8fd0c6;border-radius:8px;padding:0 6px;pointer-events:none}
 @media (prefers-color-scheme:dark){.rec-tag{color:#9fe0d5;background:#17302d;border-color:#2f6159}}
+/* 6.34：删除回填记录（src:'recent5'）确认弹层 —— 删任意一条回填记录时整批确认删除 */
+.r5d-mask{position:fixed;inset:0;background:rgba(0,0,0,.38);z-index:1240;display:flex;align-items:center;justify-content:center;padding:0 26px;opacity:0;pointer-events:none;transition:opacity .16s ease}
+.r5d-mask.on{opacity:1;pointer-events:auto}
+.r5d-dlg{width:100%;max-width:270px;background:var(--bg-card);border-radius:16px;overflow:hidden;box-shadow:0 18px 48px rgba(0,0,0,.24);transform:scale(.94);transition:transform .18s cubic-bezier(.25,.8,.25,1)}
+.r5d-mask.on .r5d-dlg{transform:scale(1)}
+.r5d-bd{padding:20px 18px 16px;text-align:center}
+.r5d-t{font-size:15px;font-weight:700;color:var(--text-main);margin-bottom:8px}
+.r5d-m{font-size:13px;line-height:1.7;color:var(--text-sub)}
+.r5d-ft{display:flex;border-top:1px solid var(--border)}
+.r5d-ft button{flex:1;height:46px;border:0;background:transparent;font-size:15px;cursor:pointer;font-family:inherit;color:var(--text-main)}
+.r5d-ft button:active{background:rgba(0,0,0,.05)}
+.r5d-ft .r5d-cancel{color:#8a94a3;font-weight:400;border-right:1px solid var(--border)}
+.r5d-ft .r5d-ok{color:#e63946;font-weight:700}
+@media (prefers-color-scheme:dark){.r5d-ft .r5d-cancel{color:#98989d}.r5d-ft button:active{background:rgba(255,255,255,.06)}}
 .chip{display:inline-flex;align-items:baseline;gap:2px;background:var(--bg-input);border-radius:7px;padding:3px 7px;font-size:12px;font-weight:bold;color:var(--text-main)}
 .chip i{font-style:normal;font-size:10px;font-weight:bold;color:var(--text-light)}
 .grp-note{font-size:11px;color:var(--text-light);margin-top:9px;line-height:1.5}
@@ -417,6 +431,13 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .btn.bs{background:linear-gradient(135deg,#f4a261,#e76f51);color:#fff;box-shadow:0 6px 15px rgba(231,111,81,0.4);}
 .btn:active{transform:scale(0.95);}
 .et{text-align:center;color:var(--text-light);font-size:13px;padding:15px 0}
+/* 6.33：记录页空状态的扫码入口（纯图标、无文字；96×96、线宽 2.8、卡片高度 59%）
+   仅记录页空列表且装了 LuckyScan 插件时由 renderList 渲染 */
+.hl{position:relative}
+.et-scan{position:absolute;left:50%;top:59%;transform:translate(-50%,-50%);width:112px;height:112px;border:0;background:transparent;padding:0;display:flex;align-items:center;justify-content:center;cursor:pointer;-webkit-tap-highlight-color:transparent;color:#2a9d8f;transition:transform .12s ease,opacity .12s ease}
+.et-scan svg{display:block;width:96px;height:96px}
+.et-scan:active{transform:translate(-50%,-50%) scale(.94);opacity:.62}
+@media (prefers-color-scheme:dark){.et-scan{color:#4fbfae}}
 .toast{position:fixed;bottom:100px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.8);color:#fff;padding:10px 20px;border-radius:20px;font-size:13px;opacity:0;transition:opacity .3s;pointer-events:none;z-index:1250}
 @keyframes jelly-pop { 0% { transform: scale(1); } 40% { transform: scale(1.15); } 70% { transform: scale(0.95); } 100% { transform: scale(1); } }
 .nb.pop-anim { animation: jelly-pop 0.3s ease-in-out !important; }
@@ -3302,6 +3323,17 @@ function kjViewOn(type){
   return !!(kj && kj.draw && kj.draw.type===type && (kj.draw.front||[]).length>0
             && kj.view===state.view && kj.mode===state.mode);
 }
+// 6.33：空状态扫码图标（静态 SVG 96×96：四角取景框 + 中间横线，颜色走 currentColor）
+function etScanIcon(){
+  const p=(d)=>'<path d="'+d+'" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>';
+  return '<svg viewBox="0 0 96 96" fill="none" aria-hidden="true">'
+    + p('M10 36V18a8 8 0 0 1 8-8h18')
+    + p('M60 10h18a8 8 0 0 1 8 8v18')
+    + p('M86 60v18a8 8 0 0 1 -8 8h-18')
+    + p('M36 86h-18a8 8 0 0 1 -8 -8v-18')
+    + p('M30 48h36')
+    + '</svg>';
+}
 function renderList(){
   alignDltAppend();   // 6.12：渲染前先把大乐透追加状态对齐（唯一真源）
   const isStar = state.view === 'star'; const sourceList = isStar ? state.starList : state.list;
@@ -3338,7 +3370,20 @@ function renderList(){
   let total=0; d.forEach(i=>{ total+=calcPrice(i.type,i.betCount||1,!!i.isAppend); });
   if(grpInTotal()) total += calcPrice(state.type, 1, !!grpBet().append);   // 6.12：展开且当前类别有号才计入
   if(total>0){ta.style.display='block';tv.innerText=total;}else{ta.style.display='none';}
-    if(d.length===0){hl.innerHTML='<div class="et">暂无'+(isStar?'收藏':'记录')+'</div>';return;}
+    if(d.length===0){
+      /* 6.33：记录页空状态加扫码快捷入口 —— 保持「暂无记录」原样，下方一颗青绿扫码取景框图标（无文字）；
+         只在记录页（非收藏）且检测到 LuckyScan 原生插件时才渲染 */
+      const canScan = !isStar && !!scanPlugin();
+      hl.innerHTML = '<div class="et">暂无'+(isStar?'收藏':'记录')+'</div>'
+        + (canScan ? '<button class="et-scan" id="etScan" aria-label="扫描号码">'+etScanIcon()+'</button>' : '');
+      const eb = $('etScan');
+      if(eb) eb.addEventListener('click', e=>{
+        e.stopPropagation();
+        if(!scanPlugin()){ hmDiagnoseScan(); return; }
+        scanAndFill();
+      });
+      return;
+    }
   hl.innerHTML='';
   if(kj && kj.draw.type===state.type && kj.view===state.view && kj.mode===state.mode){ hl.appendChild(buildKjCard()); }
   const frag = document.createDocumentFragment();
@@ -3649,10 +3694,40 @@ function bindSwipe(item){
     } 
   });
 }
+// 6.34：删除回填记录的确认弹层（记录页删到 src:'recent5' 时调用）
+let r5dCb=null;
+function r5dClose(){ const m=document.getElementById('r5dMask'); if(m) m.classList.remove('on'); r5dCb=null; }
+function r5dAsk(n, tag, onOk){
+  let m=document.getElementById('r5dMask');
+  if(!m){
+    m=document.createElement('div'); m.id='r5dMask'; m.className='r5d-mask';
+    m.innerHTML='<div class="r5d-dlg"><div class="r5d-bd"><div class="r5d-t">删除回填记录</div><div class="r5d-m" id="r5dMsg"></div></div><div class="r5d-ft"><button class="r5d-cancel" id="r5dCancel">取消</button><button class="r5d-ok" id="r5dOk">删除</button></div></div>';
+    document.body.appendChild(m);
+    m.addEventListener('click', e=>{ if(e.target===m) r5dClose(); });
+    document.getElementById('r5dCancel').onclick=()=>r5dClose();
+    document.getElementById('r5dOk').onclick=()=>{ const cb=r5dCb; r5dClose(); if(cb) cb(); };
+  }
+  document.getElementById('r5dMsg').innerHTML='将一起删除本彩种回填的 <b>'+n+'</b> 条记录'+(tag?'<br>（'+tag+(n>1?' 等':'')+'），手动和扫码的记录不受影响。':'');
+  r5dCb=onOk;
+  requestAnimationFrame(()=>m.classList.add('on'));
+}
 window.delRec=id=>{
   const isStar = state.view === 'star';
-  if (isStar) { state.starList = state.starList.filter(i=>i.id!==id); }
-  else { state.list = state.list.filter(i=>i.id!==id); }
+  if (isStar) { state.starList = state.starList.filter(i=>i.id!==id); save(); renderList(); updateBadge(); updateAppendBtn(); return; }
+  const target = state.list.find(i=>i.id===id);
+  // 6.34：回填记录（带「近N期·期号」标签）→ 先确认，确认后同彩种回填记录整批删除
+  if (target && target.src==='recent5'){
+    const iss=String(target.issue==null?'':target.issue).replace(/\D/g,'');
+    const tag='近'+(target.r5n||5)+'期'+(iss ? '·'+iss.slice(-3) : '');
+    const batchN=state.list.filter(i=>i.type===target.type && i.src==='recent5').length;
+    r5dAsk(batchN, tag, ()=>{
+      state.list = state.list.filter(i=>!(i.type===target.type && i.src==='recent5'));
+      save(); renderList(); updateBadge(); updateAppendBtn();
+      toast('已删除回填的 '+batchN+' 条记录');
+    });
+    return;
+  }
+  state.list = state.list.filter(i=>i.id!==id);
   save(); renderList(); updateBadge(); updateAppendBtn();
 };
 function save(){ 
@@ -4457,7 +4532,9 @@ function scnWrite(){
   // 6.17：只有真装了 LuckyScan 原生插件才露出这颗胶囊；bridge 可能晚于脚本就绪，补两次检查
   const scan=$('hmScan');
   if(scan){
-    const showScan=()=>{ try{ if(scanPlugin()) scan.style.display=''; }catch(e){} };
+    const showScan=()=>{ try{ if(scanPlugin()){ scan.style.display=''; /* 6.33：插件晚就绪时，补渲染空状态的扫码图标 */
+      const eEl=$('etScan'), hEl=$('hl');
+      if(!eEl && hEl && hEl.querySelector('.et') && state.view!=='star') renderList(); } }catch(e){} };
     showScan();
     setTimeout(showScan, 300);
     document.addEventListener('DOMContentLoaded', showScan);
