@@ -1018,19 +1018,22 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
             if let q = found {
                 let ang = self.tiltFromCorners(q.quad) ?? 0
                 let prefix = q.doc ? "文档分割 · " : ""
-                var triedPersp = false
-                if perspOn, let pc = self.perspectiveCorrect(base, quad: q.quad, scale: scaleUpOn ? 1.5 : 1.0) {
-                    triedPersp = true
-                    let lines = self.mergeVisualLines(self.runOCR(pc, roi: nil, roiOnly: false, small: smallOn))
-                    if self.hasStrongLine(lines) {
-                        self.finishPhoto(lines, pathNote: prefix + "透视 \(self.fmtDeg(ang))°", t0: t0, showDiag: showDiag)
-                        return
+                var perspNote = ""
+                // 透视：只在这里尝试；被闸拒或展开失败都不丢后面的旋转老路
+                if perspOn {
+                    if let gate = q.gate {
+                        perspNote = "透视跳过（\(gate)）"
+                    } else if let pc = self.perspectiveCorrect(base, quad: q.quad, scale: scaleUpOn ? 1.5 : 1.0) {
+                        let lines = self.mergeVisualLines(self.runOCR(pc, roi: nil, roiOnly: false, small: smallOn))
+                        if self.hasStrongLine(lines) {
+                            self.finishPhoto(lines, pathNote: prefix + "透视 \(self.fmtDeg(ang))°", t0: t0, showDiag: showDiag)
+                            return
+                        }
+                        perspNote = "透视未成，回退"
                     }
                 }
-                if triedPersp {
-                    // 展开后没读到完整号码：不旋转（避免叠两次几何变换），退回原图 + 框 走下面的普通识别
-                    pathNote = prefix + "透视未成，回退原图"
-                } else if abs(ang) > 0.052 {
+                // 老路：有票边，超 3° 就按角度旋转（跟 pkg15 之前完全一致）
+                if abs(ang) > 0.052 {
                     photo = self.rotateCI(base, by: -ang)
                     if let r = roi {
                         box = self.rotatedROI(r, orig: origSize, angle: -ang, new: photo.extent.size)
@@ -1039,6 +1042,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
                 } else {
                     pathNote = prefix + "未倾斜"
                 }
+                if !perspNote.isEmpty { pathNote += " · " + perspNote }
             } else if multiOn, let ang = self.multiAngleTilt(base) {
                 photo = self.rotateCI(base, by: -ang)
                 if let r = roi {
@@ -1089,10 +1093,15 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
                 }
             }
 
+            let elapsed = CACurrentMediaTime() - t0
             DispatchQueue.main.async {
                 self.busy = false
                 guard !self.done else { return }
-                self.setTip("没读到完整号码，把票放正、让号码占满框，再点「抓一帧」")
+                if showDiag {
+                    self.setTip(String(format: "没读到完整号码，再点「抓一帧」\n%@ · %.2fs", pathNote, elapsed))
+                } else {
+                    self.setTip("没读到完整号码，把票放正、让号码占满框，再点「抓一帧」")
+                }
             }
         }
     }
@@ -1131,9 +1140,9 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         return req.results as? [VNRecognizedTextObservation] ?? []
     }
 
-    /// 找票边四角：开文档分割时先用文档分割器，没结果自动退回矩形检测；
-    /// 结果过四道闸（置信度、四角在画面内留边、面积、长宽比），不过闸当没找到。
-    private func detectTicketQuad(_ image: CIImage, docSeg: Bool) -> (quad: VNRectangleObservation, doc: Bool)? {
+    /// 找票边四角：开文档分割时先用文档分割器，没结果自动退回矩形检测。
+    /// 只要检测器给出四边形就算找到（用于旋转，和旧版一致）；透视能不能做由 perspectiveGate 单独判，拒了也不丢旋转。
+    private func detectTicketQuad(_ image: CIImage, docSeg: Bool) -> (quad: VNRectangleObservation, doc: Bool, gate: String?)? {
         let e = image.extent
         if docSeg {
             if #available(iOS 15.0, *) {
@@ -1142,8 +1151,8 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
                 if (try? handler.perform([req])) != nil,
                    let o = (req.results as? [VNRectangleObservation])?.first,
                    o.confidence >= 0.5,
-                   self.isValidTicketQuad(o, extent: e) {
-                    return (o, true)
+                   quadArea(o) >= 0.02 {
+                    return (o, true, self.perspectiveGate(o, extent: e))
                 }
             }
         }
@@ -1155,22 +1164,28 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         req.quadratureTolerance = 35
         let handler = VNImageRequestHandler(ciImage: image, orientation: .up, options: [:])
         guard (try? handler.perform([req])) != nil,
-              let o = (req.results as? [VNRectangleObservation])?.first,
-              o.confidence >= 0.6,
-              isValidTicketQuad(o, extent: e) else { return nil }
-        return (o, false)
+              let o = (req.results as? [VNRectangleObservation])?.first else { return nil }
+        return (o, false, self.perspectiveGate(o, extent: e))
     }
 
-    /// 四角合理性闸：角不贴画面边（留 1%）、四边形面积 ≥ 画面 12%、长短边比 1.5–4（像素尺度）
-    private func isValidTicketQuad(_ o: VNRectangleObservation, extent: CGRect) -> Bool {
+    /// 四边形归一化面积（占整张画面的比例，0–1）
+    private func quadArea(_ o: VNRectangleObservation) -> CGFloat {
         let n = [o.topLeft, o.topRight, o.bottomRight, o.bottomLeft]
-        for p in n where p.x < 0.01 || p.x > 0.99 || p.y < 0.01 || p.y > 0.99 { return false }
-        var area: CGFloat = 0
+        var a: CGFloat = 0
         for i in 0..<4 {
-            let a = n[i], b = n[(i + 1) % 4]
-            area += a.x * b.y - b.x * a.y
+            let p = n[i], q = n[(i + 1) % 4]
+            a += p.x * q.y - q.x * p.y
         }
-        if abs(area) / 2 < 0.12 { return false }
+        return abs(a) / 2
+    }
+
+    /// 透视资格闸（只管要不要尝试透视展开；被拒只是不做透视，旋转照旧）：
+    /// 角离画面边 0.5%、面积 ≥ 8%、长短边比 1.3–4.5、置信度 ≥ 0.5。通过返回 nil，被拒返回原因。
+    private func perspectiveGate(_ o: VNRectangleObservation, extent: CGRect) -> String? {
+        let n = [o.topLeft, o.topRight, o.bottomRight, o.bottomLeft]
+        if n.contains(where: { $0.x < 0.005 || $0.x > 0.995 || $0.y < 0.005 || $0.y > 0.995 }) { return "角贴边" }
+        let area = quadArea(o)
+        if area < 0.08 { return String(format: "面积 %.0f%%", area * 100) }
         let px = n.map { CGPoint(x: $0.x * extent.width, y: $0.y * extent.height) }
         func edge(_ i: Int) -> CGFloat {
             let a = px[i], b = px[(i + 1) % 4]
@@ -1180,7 +1195,9 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         let g1 = (edge(0) + edge(2)) / 2
         let g2 = (edge(1) + edge(3)) / 2
         let ratio = max(g1, g2) / max(min(g1, g2), 0.0001)
-        return ratio >= 1.5 && ratio <= 4
+        if ratio < 1.3 || ratio > 4.5 { return String(format: "比例 %.1f", ratio) }
+        if o.confidence < 0.5 { return String(format: "置信 %.2f", o.confidence) }
+        return nil
     }
 
     /// 把四角按 左上→右上→右下→左下 排好（图像坐标 y 向上；CIPerspectiveCorrection 要这个顺序）
