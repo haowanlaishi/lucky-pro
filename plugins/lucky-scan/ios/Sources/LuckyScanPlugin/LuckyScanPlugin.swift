@@ -1044,7 +1044,17 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         for o in obs {
             guard let t = o.topCandidates(1).first?.string else { continue }
             let trimmed = t.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty { items.append((o.boundingBox, trimmed)) }
+            if trimmed.isEmpty { continue }
+            // 6.34：丢弃体彩票面右侧红条竖排「中国体育彩票」被切成的小碎框：
+            // 不含数字、去空白后 ≤2 个字、位于画面最右窄带、单字尺寸 —— 避免拼进号码行/标题行或变成「数量不足」垃圾行
+            let b = o.boundingBox
+            let compact = trimmed.filter { !$0.isWhitespace && !$0.isNewline }
+            if !trimmed.contains(where: { $0.isNumber }),
+               compact.count <= 2,
+               b.midX > 0.86,
+               b.width < 0.04,
+               b.height < 0.045 { continue }
+            items.append((b, trimmed))
         }
         if items.isEmpty { return [] }
 
