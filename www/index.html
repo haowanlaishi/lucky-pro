@@ -4027,8 +4027,9 @@ function scnParse(line, type){
   s=s.replace(/＋/g,'+');
 
   // 复式票面：先摘出两组【…】（也认 [..]），分别当前区/后区
+  // 6.31：方括号里必须是纯数字+分隔符才算复式区；[1倍][2倍][追加] 这类倍数尾巴不当复式，留给后面的清洗剥掉
   let brF=null, brB=null;
-  const brs=[...s.matchAll(/[【\[]([^】\]]*)[】\]]/g)];
+  const brs=[...s.matchAll(/[【\[]([^】\]]*)[】\]]/g)].filter(m=>/^[\d\s,，、]+$/.test(m[1]) && /\d/.test(m[1]));
   if(brs.length>=2){
     brF=(brs[0][1].match(/\d/g)||[]).join('');
     brB=(brs[1][1].match(/\d/g)||[]).join('');
