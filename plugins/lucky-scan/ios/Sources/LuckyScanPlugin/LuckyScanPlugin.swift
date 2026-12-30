@@ -3,6 +3,7 @@ import UIKit
 import AVFoundation
 import Vision
 import QuartzCore
+import CoreImage
 import Capacitor
 
 // 6.15-scan：彩票票面号码扫描（实时预览 + 引导框 + 自动抓一帧识别，不落盘）
@@ -79,6 +80,10 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     private let closeButton = UIButton(type: .system)
     private let modeButton = UIButton(type: .system)
     private let shotButton = UIButton(type: .system)
+    private let gearButton = UIButton(type: .system)
+    private var tunePanel: UIView?
+    private let tuneBackdrop = UIControl()
+    private var tuneSwitches: [UISwitch] = []
 
     private let photoOutput = AVCapturePhotoOutput()
     private var photoReady = false
@@ -120,6 +125,10 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         view.backgroundColor = .black
         // 每次进来都默认抓帧（稳定准确更好），不记忆上次选择；实时只是本页内的临时切换
         liveMode = false
+        // 调参开关的默认值（register 不落盘，只是补默认）
+        for it in Self.tuneItems {
+            UserDefaults.standard.register(defaults: [it.key: it.def])
+        }
         buildUI()
         applyModeUI()
         requestPermission()
@@ -202,6 +211,18 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         shotButton.isHidden = true
         view.addSubview(shotButton)
 
+        gearButton.setTitle("⚙", for: .normal)
+        gearButton.setTitleColor(.white, for: .normal)
+        gearButton.titleLabel?.font = .systemFont(ofSize: 16)
+        gearButton.backgroundColor = UIColor(white: 0, alpha: 0.45)
+        gearButton.layer.cornerRadius = 16
+        gearButton.layer.borderWidth = 1
+        gearButton.layer.borderColor = tint.withAlphaComponent(0.7).cgColor
+        gearButton.translatesAutoresizingMaskIntoConstraints = false
+        gearButton.addTarget(self, action: #selector(tapGear), for: .touchUpInside)
+        gearButton.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(longPressGear(_:))))
+        view.addSubview(gearButton)
+
         NSLayoutConstraint.activate([
             tipLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
             tipLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
@@ -220,8 +241,134 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
             shotButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             shotButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -30),
             shotButton.widthAnchor.constraint(equalToConstant: 120),
-            shotButton.heightAnchor.constraint(equalToConstant: 44)
+            shotButton.heightAnchor.constraint(equalToConstant: 44),
+
+            gearButton.trailingAnchor.constraint(equalTo: modeButton.leadingAnchor, constant: -8),
+            gearButton.centerYAnchor.constraint(equalTo: modeButton.centerYAnchor),
+            gearButton.widthAnchor.constraint(equalToConstant: 32),
+            gearButton.heightAnchor.constraint(equalToConstant: 32)
         ])
+        buildTunePanel()
+    }
+
+    // MARK: - 调参面板（测试期）
+
+    private struct TuneItem {
+        let tag: Int
+        let key: String
+        let title: String
+        let def: Bool
+    }
+    private static let tuneItems: [TuneItem] = [
+        TuneItem(tag: 1, key: "luckyscan.tune.persp", title: "透视校正", def: false),
+        TuneItem(tag: 2, key: "luckyscan.tune.roiOnly", title: "只识别框内", def: false),
+        TuneItem(tag: 3, key: "luckyscan.tune.smallText", title: "小字灵敏度（0.004）", def: false),
+        TuneItem(tag: 4, key: "luckyscan.tune.scaleUp", title: "展开 1.5×", def: false),
+        TuneItem(tag: 5, key: "luckyscan.tune.docSeg", title: "文档分割找边", def: false),
+        TuneItem(tag: 6, key: "luckyscan.tune.multiAngle", title: "无票边多角度兜底", def: false),
+        TuneItem(tag: 7, key: "luckyscan.tune.showDiag", title: "显示耗时信息", def: true)
+    ]
+
+    private static func tuneFlag(_ tag: Int) -> Bool {
+        guard let it = tuneItems.first(where: { $0.tag == tag }) else { return false }
+        return UserDefaults.standard.bool(forKey: it.key)
+    }
+
+    private func buildTunePanel() {
+        tuneBackdrop.frame = view.bounds
+        tuneBackdrop.backgroundColor = .clear
+        tuneBackdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        tuneBackdrop.isHidden = true
+        tuneBackdrop.addTarget(self, action: #selector(tapBackdrop), for: .touchUpInside)
+        view.addSubview(tuneBackdrop)
+
+        let p = UIView()
+        p.backgroundColor = UIColor(white: 0.08, alpha: 0.94)
+        p.layer.cornerRadius = 12
+        p.layer.borderWidth = 1
+        p.layer.borderColor = UIColor(white: 1, alpha: 0.18).cgColor
+        p.translatesAutoresizingMaskIntoConstraints = false
+        p.isHidden = true
+        view.addSubview(p)
+        tunePanel = p
+
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.spacing = 4
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        p.addSubview(stack)
+
+        for it in Self.tuneItems {
+            let row = UIStackView()
+            row.axis = .horizontal
+            row.alignment = .center
+            row.spacing = 8
+            let lbl = UILabel()
+            lbl.text = it.title
+            lbl.textColor = .white
+            lbl.font = .systemFont(ofSize: 13, weight: .medium)
+            lbl.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            let sw = UISwitch()
+            sw.tag = it.tag
+            sw.isOn = UserDefaults.standard.bool(forKey: it.key)
+            sw.onTintColor = tint
+            sw.transform = CGAffineTransform(scaleX: 0.8, y: 0.8)
+            sw.setContentHuggingPriority(.required, for: .horizontal)
+            sw.addTarget(self, action: #selector(tuneSwitchChanged(_:)), for: .valueChanged)
+            row.addArrangedSubview(lbl)
+            row.addArrangedSubview(sw)
+            stack.addArrangedSubview(row)
+            tuneSwitches.append(sw)
+        }
+        let hint = UILabel()
+        hint.text = "长按右上角 ⚙ 恢复默认"
+        hint.textColor = UIColor(white: 1, alpha: 0.55)
+        hint.font = .systemFont(ofSize: 11)
+        hint.textAlignment = .center
+        stack.addArrangedSubview(hint)
+
+        NSLayoutConstraint.activate([
+            p.topAnchor.constraint(equalTo: gearButton.bottomAnchor, constant: 8),
+            p.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
+            p.widthAnchor.constraint(equalToConstant: 252),
+            stack.topAnchor.constraint(equalTo: p.topAnchor, constant: 10),
+            stack.leadingAnchor.constraint(equalTo: p.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: p.trailingAnchor, constant: -12),
+            stack.bottomAnchor.constraint(equalTo: p.bottomAnchor, constant: -10)
+        ])
+    }
+
+    @objc private func tapGear() {
+        guard let p = tunePanel else { return }
+        let show = p.isHidden
+        p.isHidden = !show
+        tuneBackdrop.isHidden = !show
+        if show {
+            view.bringSubviewToFront(tuneBackdrop)
+            view.bringSubviewToFront(p)
+        }
+    }
+
+    @objc private func tapBackdrop() {
+        tunePanel?.isHidden = true
+        tuneBackdrop.isHidden = true
+    }
+
+    @objc private func tuneSwitchChanged(_ sw: UISwitch) {
+        guard let it = Self.tuneItems.first(where: { $0.tag == sw.tag }) else { return }
+        UserDefaults.standard.set(sw.isOn, forKey: it.key)
+    }
+
+    @objc private func longPressGear(_ g: UILongPressGestureRecognizer) {
+        guard g.state == .began else { return }
+        for it in Self.tuneItems {
+            UserDefaults.standard.set(it.def, forKey: it.key)
+        }
+        for sw in tuneSwitches {
+            if let it = Self.tuneItems.first(where: { $0.tag == sw.tag }) { sw.isOn = it.def }
+        }
+        tapBackdrop()
+        setTip("参数已恢复默认")
     }
 
     /// 模式切换后同步界面：抓帧模式显示按钮、停掉实时累积与扫描线
@@ -836,80 +983,170 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         }
     }
 
-    /// 抓帧模式：整张 12MP 照片识别，只保留落在引导框内的文字行（像素不动、清晰度不变）；
-    /// 框内没读到完整号码时退整张再判一次（兜底），避免票出框就白扫。
-    /// 先把 EXIF 方向烘进像素（oriented），之后找票边、转正、识别全在“眼睛看到”的坐标系里，只有一套数字。
-    /// 超过 3° 才转正；找不到票边就不转，原图直接识别。
+    /// 抓帧路径：整张 12MP 照片识别（像素不裁不缩），按开关选走：
+    /// ① 找到票边且开「透视校正」→ 四角展开成矩形 → 整张识别（展开图即票面，不再用引导框）
+    /// ② 找到票边未开透视 → 超过 3° 按角度旋转 → 按框识别（默认整张识别后按 bbox 过滤；开「只识别框内」用 regionOfInterest）
+    /// ③ 找不到票边 → 开「多角度兜底」则小图五角度投票定角度再旋转，否则原样识别
+    /// 任一主路径没读到完整号码，都退回原图整张再判一次（兜底）。
+    /// 先把 EXIF 方向烘进像素（oriented），之后全在“眼睛看到”的坐标系里，只有一套数字。
     private func recognizePhoto(_ cgImage: CGImage, orientation: CGImagePropertyOrientation) {
         busy = true
         setTip("正在识别…")
         let roi = roiRect
+        let t0 = CACurrentMediaTime()
+
+        // 主线程读一次开关快照，后台全程用这份，避免识别中途切开关前后不一致
+        let perspOn = Self.tuneFlag(1)
+        let roiOnlyOn = Self.tuneFlag(2)
+        let smallOn = Self.tuneFlag(3)
+        let scaleUpOn = Self.tuneFlag(4)
+        let docSegOn = Self.tuneFlag(5)
+        let multiOn = Self.tuneFlag(6)
+        let showDiag = Self.tuneFlag(7)
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
-            var image = CIImage(cgImage: cgImage)
+            let base = CIImage(cgImage: cgImage)
                 .oriented(forExifOrientation: Int32(orientation.rawValue))
+            let origSize = base.extent.size
+
+            var photo = base
             var box = roi
+            var pathNote = "没找到票边，按普通模式识别"
 
-            if let ang = self.photoTilt(image), abs(ang) > 0.052 {
-                let origSize = image.extent.size
-                let rotated = image.transformed(by: CGAffineTransform(rotationAngle: -ang))
-                let newSize = rotated.extent.size
-                image = rotated.transformed(by: CGAffineTransform(translationX: -rotated.extent.minX,
-                                                                  y: -rotated.extent.minY))
-                // 图转过，框的归一化坐标也要跟着换算到新尺寸
-                if let r = roi {
-                    box = self.rotatedROI(r, orig: origSize, angle: -ang, new: newSize)
-                }
-            }
-
-            let request = VNRecognizeTextRequest { req, err in
-                DispatchQueue.main.async {
-                    self.busy = false
-                    guard !self.done else { return }
-                    if err != nil {
-                        self.setTip("识别出错，再点一次「抓一帧」")
+            let found = self.detectTicketQuad(base, docSeg: docSegOn)
+            if let q = found {
+                let ang = self.tiltFromCorners(q.quad) ?? 0
+                let prefix = q.doc ? "文档分割 · " : ""
+                var triedPersp = false
+                if perspOn, let pc = self.perspectiveCorrect(base, quad: q.quad, scale: scaleUpOn ? 1.5 : 1.0) {
+                    triedPersp = true
+                    let lines = self.mergeVisualLines(self.runOCR(pc, roi: nil, roiOnly: false, small: smallOn))
+                    if self.hasStrongLine(lines) {
+                        self.finishPhoto(lines, pathNote: prefix + "透视 \(self.fmtDeg(ang))°", t0: t0, showDiag: showDiag)
                         return
                     }
-                    let obs = req.results as? [VNRecognizedTextObservation] ?? []
-                    let inside: [VNRecognizedTextObservation] = box.map { b in
-                        obs.filter { b.contains(CGPoint(x: $0.boundingBox.midX, y: $0.boundingBox.midY)) }
-                    } ?? obs
-                    var lines = self.mergeVisualLines(inside)
+                }
+                if triedPersp {
+                    // 展开后没读到完整号码：不旋转（避免叠两次几何变换），退回原图 + 框 走下面的普通识别
+                    pathNote = prefix + "透视未成，回退原图"
+                } else if abs(ang) > 0.052 {
+                    photo = self.rotateCI(base, by: -ang)
+                    if let r = roi {
+                        box = self.rotatedROI(r, orig: origSize, angle: -ang, new: photo.extent.size)
+                    }
+                    pathNote = prefix + "旋转 \(self.fmtDeg(ang))°"
+                } else {
+                    pathNote = prefix + "未倾斜"
+                }
+            } else if multiOn, let ang = self.multiAngleTilt(base) {
+                photo = self.rotateCI(base, by: -ang)
+                if let r = roi {
+                    box = self.rotatedROI(r, orig: origSize, angle: -ang, new: photo.extent.size)
+                }
+                let d = Int((ang * 180 / CGFloat.pi).rounded())
+                pathNote = "没找到票边，多角度（\(d > 0 ? "+" : "")\(d)°）"
+            }
+
+            if roiOnlyOn, let b = box {
+                // 只识别框内：Vision 的 regionOfInterest 直接在框区域跑，结果坐标相对框，不需要再过滤
+                let lines = self.mergeVisualLines(self.runOCR(photo, roi: b, roiOnly: true, small: smallOn))
+                if self.hasStrongLine(lines) {
+                    self.finishPhoto(lines, pathNote: pathNote, t0: t0, showDiag: showDiag)
+                    return
+                }
+                // 兜底：框内没读到就退整张
+                let whole = self.mergeVisualLines(self.runOCR(photo, roi: nil, roiOnly: false, small: smallOn))
+                if self.hasStrongLine(whole) {
+                    self.finishPhoto(whole, pathNote: pathNote + "·兜底整张", t0: t0, showDiag: showDiag)
+                    return
+                }
+            } else {
+                let obs = self.runOCR(photo, roi: nil, roiOnly: false, small: smallOn)
+                if let b = box {
+                    let inside = obs.filter {
+                        b.contains(CGPoint(x: $0.boundingBox.midX, y: $0.boundingBox.midY))
+                    }
+                    let lines = self.mergeVisualLines(inside)
                     if self.hasStrongLine(lines) {
-                        self.succeed(with: lines)
+                        self.finishPhoto(lines, pathNote: pathNote, t0: t0, showDiag: showDiag)
                         return
                     }
                     // 兜底：框内没读到完整号码，退整张再判一次
                     if inside.count != obs.count {
-                        lines = self.mergeVisualLines(obs)
-                        if self.hasStrongLine(lines) {
-                            self.succeed(with: lines)
+                        let whole = self.mergeVisualLines(obs)
+                        if self.hasStrongLine(whole) {
+                            self.finishPhoto(whole, pathNote: pathNote + "·兜底整张", t0: t0, showDiag: showDiag)
                             return
                         }
                     }
-                    self.setTip("没读到完整号码，把票放正、让号码占满框，再点「抓一帧」")
+                } else {
+                    let lines = self.mergeVisualLines(obs)
+                    if self.hasStrongLine(lines) {
+                        self.finishPhoto(lines, pathNote: pathNote, t0: t0, showDiag: showDiag)
+                        return
+                    }
                 }
             }
-            request.recognitionLevel = .accurate
-            request.usesLanguageCorrection = false
-            request.recognitionLanguages = ["zh-Hans", "en-US"]
-            request.minimumTextHeight = 0.008
 
-            let handler = VNImageRequestHandler(ciImage: image, orientation: .up, options: [:])
-            do {
-                try handler.perform([request])
-            } catch {
-                DispatchQueue.main.async {
-                    self.busy = false
-                    self.setTip("识别出错，再点一次「抓一帧」")
-                }
+            DispatchQueue.main.async {
+                self.busy = false
+                guard !self.done else { return }
+                self.setTip("没读到完整号码，把票放正、让号码占满框，再点「抓一帧」")
             }
         }
     }
 
-    /// 照片上的票面倾斜：找票面四边形后用共用算法算角度；找不到票边就返回 nil（不转正）
-    private func photoTilt(_ image: CIImage) -> CGFloat? {
+    /// 后台收工：算耗时、拼诊断，回主线程走 succeed
+    private func finishPhoto(_ lines: [String], pathNote: String, t0: CFTimeInterval, showDiag: Bool) {
+        let elapsed = CACurrentMediaTime() - t0
+        let diag: String? = showDiag ? String(format: "%@ · %.2fs · %d 行", pathNote, elapsed, lines.count) : nil
+        DispatchQueue.main.async {
+            self.busy = false
+            guard !self.done else { return }
+            self.succeed(with: lines, diag: diag)
+        }
+    }
+
+    private func fmtDeg(_ a: CGFloat) -> String {
+        String(format: "%.1f", abs(a) * 180 / CGFloat.pi)
+    }
+
+    /// 同步跑一次文字识别（后台线程用）。roiOnly=true 时只识别 roi 区域（Vision 的 regionOfInterest）
+    private func runOCR(_ image: CIImage, roi: CGRect?, roiOnly: Bool, small: Bool) -> [VNRecognizedTextObservation] {
+        let req = VNRecognizeTextRequest()
+        req.recognitionLevel = .accurate
+        req.usesLanguageCorrection = false
+        req.recognitionLanguages = ["zh-Hans", "en-US"]
+        req.minimumTextHeight = small ? 0.004 : 0.008
+        if roiOnly, let r = roi {
+            req.regionOfInterest = r
+        }
+        let handler = VNImageRequestHandler(ciImage: image, orientation: .up, options: [:])
+        do {
+            try handler.perform([req])
+        } catch {
+            return []
+        }
+        return req.results as? [VNRecognizedTextObservation] ?? []
+    }
+
+    /// 找票边四角：开文档分割时先用文档分割器，没结果自动退回矩形检测；
+    /// 结果过四道闸（置信度、四角在画面内留边、面积、长宽比），不过闸当没找到。
+    private func detectTicketQuad(_ image: CIImage, docSeg: Bool) -> (quad: VNRectangleObservation, doc: Bool)? {
+        let e = image.extent
+        if docSeg {
+            if #available(iOS 15.0, *) {
+                let req = VNDetectDocumentSegmentationRequest()
+                let handler = VNImageRequestHandler(ciImage: image, orientation: .up, options: [:])
+                if (try? handler.perform([req])) != nil,
+                   let o = (req.results as? [VNRectangleObservation])?.first,
+                   o.confidence >= 0.5,
+                   self.isValidTicketQuad(o, extent: e) {
+                    return (o, true)
+                }
+            }
+        }
         let req = VNDetectRectanglesRequest()
         req.maximumObservations = 1
         req.minimumAspectRatio = 0.2
@@ -918,8 +1155,122 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         req.quadratureTolerance = 35
         let handler = VNImageRequestHandler(ciImage: image, orientation: .up, options: [:])
         guard (try? handler.perform([req])) != nil,
-              let o = (req.results as? [VNRectangleObservation])?.first else { return nil }
-        return tiltFromCorners(o)
+              let o = (req.results as? [VNRectangleObservation])?.first,
+              o.confidence >= 0.6,
+              isValidTicketQuad(o, extent: e) else { return nil }
+        return (o, false)
+    }
+
+    /// 四角合理性闸：角不贴画面边（留 1%）、四边形面积 ≥ 画面 12%、长短边比 1.5–4（像素尺度）
+    private func isValidTicketQuad(_ o: VNRectangleObservation, extent: CGRect) -> Bool {
+        let n = [o.topLeft, o.topRight, o.bottomRight, o.bottomLeft]
+        for p in n where p.x < 0.01 || p.x > 0.99 || p.y < 0.01 || p.y > 0.99 { return false }
+        var area: CGFloat = 0
+        for i in 0..<4 {
+            let a = n[i], b = n[(i + 1) % 4]
+            area += a.x * b.y - b.x * a.y
+        }
+        if abs(area) / 2 < 0.12 { return false }
+        let px = n.map { CGPoint(x: $0.x * extent.width, y: $0.y * extent.height) }
+        func edge(_ i: Int) -> CGFloat {
+            let a = px[i], b = px[(i + 1) % 4]
+            let dx = b.x - a.x, dy = b.y - a.y
+            return (dx * dx + dy * dy).squareRoot()
+        }
+        let g1 = (edge(0) + edge(2)) / 2
+        let g2 = (edge(1) + edge(3)) / 2
+        let ratio = max(g1, g2) / max(min(g1, g2), 0.0001)
+        return ratio >= 1.5 && ratio <= 4
+    }
+
+    /// 把四角按 左上→右上→右下→左下 排好（图像坐标 y 向上；CIPerspectiveCorrection 要这个顺序）
+    private func orderedQuad(_ o: VNRectangleObservation, extent: CGRect) -> (CGPoint, CGPoint, CGPoint, CGPoint)? {
+        let raw = [o.topLeft, o.topRight, o.bottomRight, o.bottomLeft].map {
+            CGPoint(x: extent.minX + $0.x * extent.width, y: extent.minY + $0.y * extent.height)
+        }
+        let cx = raw.reduce(0) { $0 + $1.x } / 4
+        let cy = raw.reduce(0) { $0 + $1.y } / 4
+        var pts = raw.sorted {
+            atan2($0.y - cy, $0.x - cx) < atan2($1.y - cy, $1.x - cx)
+        }
+        var signed: CGFloat = 0
+        for i in 0..<4 {
+            let a = pts[i], b = pts[(i + 1) % 4]
+            signed += a.x * b.y - b.x * a.y
+        }
+        if signed > 0 { pts.reverse() }   // 统一成顺时针（y 向上的图像坐标下 tl→tr→br→bl）
+        var start = 0
+        var best = CGFloat.greatestFiniteMagnitude
+        for (i, p) in pts.enumerated() {
+            let score = (p.x - cx) - (p.y - cy)
+            if score < best { best = score; start = i }
+        }
+        return (pts[start], pts[(start + 1) % 4], pts[(start + 2) % 4], pts[(start + 3) % 4])
+    }
+
+    /// 四角透视展开：把梯形票面拉成矩形，输出尺寸按真实边长（上下边均长 × 左右边均长）乘倍率
+    private func perspectiveCorrect(_ image: CIImage, quad: VNRectangleObservation, scale: CGFloat) -> CIImage? {
+        guard let q = orderedQuad(quad, extent: image.extent) else { return nil }
+        let (tl, tr, br, bl) = q
+        func dist(_ a: CGPoint, _ b: CGPoint) -> CGFloat {
+            let dx = b.x - a.x, dy = b.y - a.y
+            return (dx * dx + dy * dy).squareRoot()
+        }
+        let w = (dist(tl, tr) + dist(bl, br)) / 2 * scale
+        let h = (dist(tl, bl) + dist(tr, br)) / 2 * scale
+        guard w >= 100, h >= 100, w <= 8000, h <= 8000 else { return nil }
+        guard let f = CIFilter(name: "CIPerspectiveCorrection") else { return nil }
+        f.setValue(image, forKey: kCIInputImageKey)
+        f.setValue(CIVector(cgPoint: tl), forKey: "inputTopLeft")
+        f.setValue(CIVector(cgPoint: tr), forKey: "inputTopRight")
+        f.setValue(CIVector(cgPoint: br), forKey: "inputBottomRight")
+        f.setValue(CIVector(cgPoint: bl), forKey: "inputBottomLeft")
+        guard let out = f.outputImage else { return nil }
+        let r = out.extent
+        guard r.width.isFinite, r.height.isFinite, r.width >= 50, r.height >= 50 else { return nil }
+        // 滤镜输出尺寸是四角外接矩形，按真实宽高比缩回目标尺寸
+        let sx = w / r.width, sy = h / r.height
+        guard sx.isFinite, sy.isFinite, sx > 0, sy > 0 else { return nil }
+        let moved = out.transformed(by: CGAffineTransform(translationX: -r.minX, y: -r.minY))
+        let scaled = moved.transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+        return scaled.cropped(to: CGRect(origin: .zero, size: CGSize(width: w, height: h)))
+    }
+
+    /// 按角度旋转 CI 图并平移到原点
+    private func rotateCI(_ image: CIImage, by angle: CGFloat) -> CIImage {
+        let rotated = image.transformed(by: CGAffineTransform(rotationAngle: angle))
+        return rotated.transformed(by: CGAffineTransform(translationX: -rotated.extent.minX,
+                                                         y: -rotated.extent.minY))
+    }
+
+    /// 无票边兜底：原图缩到长边约 1200px，按 -8/-4/0/+4/+8 度各快识一次，
+    /// 以“含 ≥4 位数字的行数”打分，选最好的角度；至少 2 行、优于 0° 且不为 0 才采用。
+    private func multiAngleTilt(_ image: CIImage) -> CGFloat? {
+        let e = image.extent
+        let longSide = max(e.width, e.height)
+        guard longSide > 1 else { return nil }
+        let k = 1200 / longSide
+        let small = image.transformed(by: CGAffineTransform(scaleX: k, y: k))
+        let angles: [CGFloat] = [-8, -4, 0, 4, 8]
+        var scores: [(CGFloat, Int)] = []
+        for deg in angles {
+            let r = rotateCI(small, by: -deg * CGFloat.pi / 180)
+            let req = VNRecognizeTextRequest()
+            req.recognitionLevel = .fast
+            req.usesLanguageCorrection = false
+            req.recognitionLanguages = ["zh-Hans", "en-US"]
+            req.minimumTextHeight = 0.01
+            let h = VNImageRequestHandler(ciImage: r, orientation: .up, options: [:])
+            guard (try? h.perform([req])) != nil else { continue }
+            let lines = mergeVisualLines(req.results as? [VNRecognizedTextObservation])
+            var score = 0
+            for l in lines where l.filter({ $0.isNumber }).count >= 4 { score += 1 }
+            scores.append((deg, score))
+        }
+        let s0 = scores.first(where: { $0.0 == 0 })?.1 ?? 0
+        guard let top = scores.max(by: { $0.1 < $1.1 }) else { return nil }
+        guard top.1 >= 2, top.1 > s0, abs(top.0) >= 4 else { return nil }
+        return top.0 * CGFloat.pi / 180
     }
 
     /// 票面倾斜角：四条边取最长边，角度归到 ±45°。
@@ -949,14 +1300,22 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         return ang
     }
 
-    /// 实时、抓帧两条路径共用的收工动作
-    private func succeed(with lines: [String]) {
+    /// 实时、抓帧两条路径共用的收工动作；diag 非空时在 tip 上显示诊断并多停 0.7 秒让人看清
+    private func succeed(with lines: [String], diag: String? = nil) {
         guard !done else { return }
         done = true
         cancelAutoShot()
         markSuccess()
         stopSessionIfNeeded()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
+        let wait: TimeInterval
+        if let d = diag, !d.isEmpty {
+            tipLabel.text = "识别成功 · \(d)"
+            tipLabel.textColor = okTint
+            wait = 1.0
+        } else {
+            wait = 0.30
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
             self.dismiss(animated: true) {
                 self.onFinish?(lines, nil)
             }
