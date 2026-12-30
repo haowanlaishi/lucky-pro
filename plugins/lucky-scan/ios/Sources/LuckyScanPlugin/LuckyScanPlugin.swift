@@ -299,20 +299,30 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     }
 
     /// 是否至少识别到 1 注「号码样子」的行（原生只按形状粗判，不做彩种/模式/查重）：
-    /// 先剔掉明显是票面信息的行（日期、期号、金额、长编号、电话等），
-    /// 再看剩余行有没有任意一行数字字符数 ≥ 7（双色球 6+1、大乐透 5+2 都是 14 位，七星彩 7 位，复式更多）
+    /// 6.33：改为按「数字段」判断（旧版先删空格再看 \d{8,}，号码行 03 07 08… 删空格后变成一长串数字被当长编号整行剔掉，
+    /// 导致所有票都误报「没识别到号码」）。现在：
+    /// ① 先剔掉明显票面信息行（期号、金额、日期、电话、流水等）；
+    /// ② 按非数字切数字段（不先删空格），有一段 ≥4 位（日期/流水/校验码/特征码）整行跳过；
+    /// ③ 剩余 1–2 位数字段 ≥3 个即算号码行（双色球 6+1、大乐透 5+2、七星彩 7 个 1 位、复式更多都满足）；
+    /// ④ 兜底：整行只有一个数字段、长度 12–14 且除数字外无其他字符（OCR 漏空格的号码行）也算号码。
     private static func hasBetLine(_ lines: [String]) -> Bool {
         let noiseKeys = ["期", "元", "合计", "日期", "开奖", "销售", "截止", "地址", "电话", "终端", "流水", "编号", "票号", "密码", "金额", "门店", "站点"]
         let dateRe = #"\d{4}\s*[-./年]\s*\d{1,2}\s*[-./月]\s*\d{1,2}"#
-        let longRe = #"\d{8,}"#
+        let isD: (Character) -> Bool = { $0.isASCII && $0.isNumber }
         for raw in lines {
             let half = raw.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? raw
-            let s = half.replacingOccurrences(of: " ", with: "")
-            if noiseKeys.contains(where: { s.contains($0) }) { continue }
-            if s.range(of: dateRe, options: .regularExpression) != nil { continue }
-            if s.range(of: longRe, options: .regularExpression) != nil { continue }
-            let digits = s.unicodeScalars.filter { CharacterSet.decimalDigits.contains($0) }.count
-            if digits >= 7 { return true }
+            if noiseKeys.contains(where: { half.contains($0) }) { continue }
+            if half.range(of: dateRe, options: .regularExpression) != nil { continue }
+            // 按非数字切数字段（保留原始空格，不先删空格）
+            let segs = half.split(whereSeparator: { !isD($0) })
+            // 兜底：整行只有一个数字段、长度 12–14 且不含其它字符（OCR 漏空格的号码行）
+            if segs.count == 1, let only = segs.first, (12...14).contains(only.count) {
+                let rest = half.filter { !isD($0) }.trimmingCharacters(in: .whitespacesAndNewlines)
+                if rest.isEmpty { return true }
+            }
+            if segs.contains(where: { $0.count >= 4 }) { continue }
+            let short = segs.filter { $0.count >= 1 && $0.count <= 2 }.count
+            if short >= 3 { return true }
         }
         return false
     }
