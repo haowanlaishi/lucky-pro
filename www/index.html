@@ -4124,7 +4124,7 @@ function scnParse(line, type){
 
   s=s.replace(/[，、,；;：:\|｜=＝]/g,' ');
   s=s.replace(/复式\s*\d+\s*\+\s*\d+/g,' ');
-  s=s.replace(/(双色球|大乐透|七星彩|7星彩|单式票?|复式票?|胆拖票?|定位复式票?|追加|号码)/g,' ');
+  s=s.replace(/(双色球|大乐透|七星彩|7星彩|单式票?|复式票?|胆拖票?|定位复式票?|追加|号码|中国体育彩票|体育彩票|体彩|中国福利彩票|福利彩票|福彩)/g,' ');
   // 分区标签（只认两字词，不动单个红/蓝）
   s=s.replace(/(红球区|蓝球区|红球|蓝球|红区|蓝区|前区|后区)/g,' ');
   // 倍投尾巴
@@ -4232,6 +4232,9 @@ function scnNoise(line){
   /* 6.32：新增票面噪声 —— 体彩/福彩标题、玩法、投注方式、特征码等 */
   if(/^[0-9A-Fa-f]{4}(-[0-9A-Fa-f]{4}){3,}$/.test(t.replace(/\s+/g,''))) return true;
   if(/(投注|玩法|定位|复式|单式|胆拖|福利彩票|管理中心|体育彩票|体彩|福彩|超级|7星彩|验票|特征码)/.test(t)) return true;
+  /* 6.34：体彩右侧竖排「中国体育彩票」红条被切成单字/两字碎片（中/匡/育/采…），归票面信息 */
+  const compact=scnHalf(t).replace(/\s+/g,'');
+  if(compact.length<=2 && !/\d/.test(compact)) return true;
   return false;
 }
 function scnText(row){
