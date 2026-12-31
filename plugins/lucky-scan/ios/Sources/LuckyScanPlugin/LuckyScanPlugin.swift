@@ -282,8 +282,11 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         TuneItem(tag: 4, key: "luckyscan.tune.scaleUp", title: "展开 1.5×", def: false),
         TuneItem(tag: 5, key: "luckyscan.tune.docSeg", title: "文档分割找边", def: false),
         TuneItem(tag: 6, key: "luckyscan.tune.multiAngle", title: "无票边多角度兜底", def: false),
-        TuneItem(tag: 7, key: "luckyscan.tune.showDiag", title: "显示耗时信息", def: true)
+        TuneItem(tag: 7, key: "luckyscan.tune.showDiag", title: "显示耗时信息", def: true),
+        TuneItem(tag: 13, key: "luckyscan.tune.autoShot", title: "自动抓帧", def: true)
     ]
+    private static let autoShotKey = "luckyscan.tune.autoShot"
+    private static func autoShotOn() -> Bool { tuneFlag(13) }
     /// 成功动效：1=填充 2=放大 3=填充放大（3 档单选，跨启动保留；旧值 0/未设置 → 默认 3=填充放大）
     private static let okFxKey = "luckyscan.tune.okFx"
     private static let okFxDefault = 3
@@ -632,8 +635,24 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     @objc private func tuneSwitchChanged(_ sw: UISwitch) {
         if let it = Self.tuneItems.first(where: { $0.tag == sw.tag }) {
             UserDefaults.standard.set(sw.isOn, forKey: it.key)
+            if it.key == Self.autoShotKey { autoShotToggled(sw.isOn) }
         } else if let it = Self.extraBoolItems.first(where: { $0.tag == sw.tag }) {
             UserDefaults.standard.set(sw.isOn, forKey: it.key)
+        }
+    }
+
+    /// 面板里拨「自动抓帧」：关 → 立即取消待拍定时器；开 → 本轮没拍过且空闲时重新开始 1.5s 倒计时
+    private func autoShotToggled(_ on: Bool) {
+        if !on {
+            cancelAutoShot()
+            if !liveMode, !done, !busy {
+                setTip("对准票面，点「抓一帧」拍照")
+            }
+        } else {
+            if !liveMode, !done, !busy, !autoShotDone {
+                setTip("对准票面，会自动抓一张；没抓准就点「抓一帧」重拍")
+                scheduleAutoShot()
+            }
         }
     }
 
@@ -669,6 +688,11 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         okFxControl?.selectedSegmentIndex = Self.okFxDefault - 1
         tapBackdrop()
         setTip("参数已恢复默认")
+        // 自动抓帧复位为开：本轮没拍过且空闲时恢复 1.5s 倒计时
+        cancelAutoShot()
+        if Self.autoShotOn(), !liveMode, !done, !busy, !autoShotDone {
+            scheduleAutoShot()
+        }
     }
 
     /// 模式切换后同步界面：抓帧模式显示按钮、停掉实时累积与扫描线
@@ -684,22 +708,24 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         resetCollect()
         if liveMode {
             setTip("让票边与绿框平行，正在识别…")
-        } else {
+        } else if Self.autoShotOn() {
             setTip("对准票面，会自动抓一张；没抓准就点「抓一帧」重拍")
+        } else {
+            setTip("对准票面，点「抓一帧」拍照")
         }
         scheduleAutoShot()
     }
 
     /// 抓帧模式进场自动拍一张（只一次）：等 1.5s 让对焦稳定，快门只响一声；
-    /// 失败或用户手动拍过之后不再自动，改手点「抓一帧」
+    /// 失败或用户手动拍过之后不再自动，改手点「抓一帧」；开关「自动抓帧」关掉时不调度
     private func scheduleAutoShot() {
         autoTimer?.invalidate()
         autoTimer = nil
-        guard !liveMode, !done, !autoShotDone, session.isRunning else { return }
+        guard Self.autoShotOn(), !liveMode, !done, !autoShotDone, session.isRunning else { return }
         autoTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in
             guard let self = self else { return }
             self.autoTimer = nil
-            guard !self.done, !self.busy, !self.autoShotDone else { return }
+            guard Self.autoShotOn(), !self.done, !self.busy, !self.autoShotDone else { return }
             self.autoShotDone = true
             self.tapShot()
         }
@@ -808,12 +834,26 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         guard let dev = cameraDevice,
               dev.isFocusPointOfInterestSupported,
               dev.isExposurePointOfInterestSupported else { return }
+        // 每次先回到连续自动模式再切单次对焦，确保重新触发一轮对焦（已是 autoFocus 时再设不会触发）
         do {
             try dev.lockForConfiguration()
+            if dev.isFocusModeSupported(.continuousAutoFocus) { dev.focusMode = .continuousAutoFocus }
+            if dev.isExposureModeSupported(.continuousAutoExposure) { dev.exposureMode = .continuousAutoExposure }
             dev.focusPointOfInterest = CGPoint(x: 0.5, y: 0.5)
-            dev.focusMode = .autoFocus
+            if dev.isFocusModeSupported(.autoFocus) { dev.focusMode = .autoFocus }
             dev.exposurePointOfInterest = CGPoint(x: 0.5, y: 0.5)
-            dev.exposureMode = .autoExpose
+            if dev.isExposureModeSupported(.autoExpose) { dev.exposureMode = .autoExpose }
+            dev.unlockForConfiguration()
+        } catch {}
+    }
+
+    /// 采集端优化拍完收尾：把单次对焦/曝光恢复为连续自动，避免锁死影响下一张和实时模式
+    private func restoreContinuousFocus() {
+        guard let dev = cameraDevice else { return }
+        do {
+            try dev.lockForConfiguration()
+            if dev.isFocusModeSupported(.continuousAutoFocus) { dev.focusMode = .continuousAutoFocus }
+            if dev.isExposureModeSupported(.continuousAutoExposure) { dev.exposureMode = .continuousAutoExposure }
             dev.unlockForConfiguration()
         } catch {}
     }
@@ -821,8 +861,17 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     private func waitFocusThenShoot() {
         DispatchQueue.main.async { [weak self] in
             guard let self = self, !self.done, self.busy else { return }
+            // 等待过程中可能已关闭页面或切到实时：会话不可用就放弃本次拍照
+            guard self.session.isRunning, self.photoReady else {
+                self.busy = false
+                self.restoreContinuousFocus()
+                self.setTip("抓帧已中断，请重新拍")
+                return
+            }
+            let elapsed = CACurrentMediaTime() - self.shotWaitStart
             let adjusting = (self.cameraDevice?.isAdjustingFocus ?? false) || (self.cameraDevice?.isAdjustingExposure ?? false)
-            if adjusting && CACurrentMediaTime() - self.shotWaitStart < 0.8 {
+            // 刚切模式瞬间 isAdjustingFocus 可能还没变 true：先至少等 0.12s，再等稳定，总上限 0.8s
+            if (elapsed < 0.12 || adjusting) && elapsed < 0.8 {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
                     self?.waitFocusThenShoot()
                 }
@@ -1356,7 +1405,10 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     // MARK: - 抓帧（照片）路径
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
-        guard !done else { return }
+        guard !done else {
+            restoreContinuousFocus()
+            return
+        }
         guard error == nil,
               let data = photo.fileDataRepresentation(),
               let image = UIImage(data: data),
@@ -1364,6 +1416,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
             busy = false
             captureQueue = []
             expectedShots = 1
+            restoreContinuousFocus()
             setTip("拍照失败，再点一次「抓一帧」")
             return
         }
@@ -1376,6 +1429,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         let shots = captureQueue
         captureQueue = []
         expectedShots = 1
+        restoreContinuousFocus()
         recognizePhotos(shots)
     }
 
@@ -1393,6 +1447,13 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         }
     }
 
+    private struct FilterOpts {
+        let red: Bool
+        let gray: Bool
+        let contrast: Int
+        let sharpen: Int
+    }
+
     private struct PhotoOpts {
         let perspOn: Bool
         let roiOnlyOn: Bool
@@ -1403,11 +1464,21 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         let fineTiltOn: Bool
         let showDiag: Bool
         let roi: CGRect?
+        let filter: FilterOpts
+        let captureOptOn: Bool
     }
 
     private struct PhotoOCR {
         let lines: [String]
         let pathNote: String
+    }
+
+    private static func currentFilterOpts() -> FilterOpts {
+        let d = UserDefaults.standard
+        return FilterOpts(red: d.bool(forKey: redKey),
+                          gray: d.bool(forKey: grayKey),
+                          contrast: contrastLevel(),
+                          sharpen: sharpenLevel())
     }
 
     /// 6.35 抓帧入口：1 张或连拍 2 张，逐张识别后打分择优
@@ -1421,7 +1492,9 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
                              multiOn: Self.tuneFlag(6),
                              fineTiltOn: Self.tuneFlag(11),
                              showDiag: Self.tuneFlag(7),
-                             roi: roiRect)
+                             roi: roiRect,
+                             filter: Self.currentFilterOpts(),
+                             captureOptOn: Self.tuneFlag(12))
         let burst = photos.count > 1
         busy = true
         setTip("正在识别…")
@@ -1451,7 +1524,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
                 guard !self.done else { return }
                 guard !bestLines.isEmpty else {
                     if opts.showDiag {
-                        self.setTip(String(format: "没读到完整号码，再点「抓一帧」\n%@%@ · %.2fs", lastNote, Self.tuneSummary(), totalElapsed))
+                        self.setTip(String(format: "没读到完整号码，再点「抓一帧」\n%@%@ · %.2fs", lastNote, Self.tuneSummary(opts.filter, captureOpt: opts.captureOptOn), totalElapsed))
                     } else {
                         self.setTip("没读到完整号码，把票放正、让号码占满框，再点「抓一帧」")
                     }
@@ -1459,7 +1532,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
                 }
                 var note = bestNote
                 if burst { note += " · 连拍2选\(bestIdx + 1)" }
-                let diag: String? = opts.showDiag ? String(format: "%@%@ · %.2fs · %d 行", note, Self.tuneSummary(), totalElapsed, bestLines.count) : nil
+                let diag: String? = opts.showDiag ? String(format: "%@%@ · %.2fs · %d 行", note, Self.tuneSummary(opts.filter, captureOpt: opts.captureOptOn), totalElapsed, bestLines.count) : nil
                 self.succeed(with: bestLines, diag: diag)
             }
         }
@@ -1477,20 +1550,15 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         return rich * 1000 + digits * 10 + (Self.hasBetLine(lines) ? 1 : 0)
     }
 
-    /// 诊断用：当前滤镜/采集优化摘要
-    private static func tuneSummary() -> String {
-        let d = UserDefaults.standard
-        var f: [String] = []
-        let red = d.bool(forKey: redKey)
-        let gray = d.bool(forKey: grayKey)
-        if red { f.append("红通道") } else if gray { f.append("灰度") }
-        let c = contrastLevel()
-        if c > 0 { f.append("对比" + contrastTitles[c]) }
-        let s = sharpenLevel()
-        if s > 0 { f.append("锐化" + sharpenTitles[s]) }
+    /// 诊断用：按本次识别开始时的快照拼滤镜/采集优化摘要
+    private static func tuneSummary(_ f: FilterOpts, captureOpt: Bool) -> String {
+        var items: [String] = []
+        if f.red { items.append("红通道") } else if f.gray { items.append("灰度") }
+        if f.contrast > 0 { items.append("对比" + contrastTitles[f.contrast]) }
+        if f.sharpen > 0 { items.append("锐化" + sharpenTitles[f.sharpen]) }
         var parts: [String] = []
-        if !f.isEmpty { parts.append("滤镜:" + f.joined(separator: "+")) }
-        if d.bool(forKey: captureOptKey) { parts.append("采集优化") }
+        if !items.isEmpty { parts.append("滤镜:" + items.joined(separator: "+")) }
+        if captureOpt { parts.append("采集优化") }
         return parts.isEmpty ? "" : " · " + parts.joined(separator: " · ")
     }
 
@@ -1520,11 +1588,8 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
 
         let found = self.detectTicketQuad(base, docSeg: docSegOn)
         if let q = found {
-            var ang = self.tiltFromCorners(q.quad) ?? 0
-            // 6.35 倾斜精修：有票边时在角点角度附近 ±2° 内细化到 0.5–1° 粒度
-            if fineOn {
-                ang = self.refineAngle(base, aroundDeg: ang * 180 / CGFloat.pi) * CGFloat.pi / 180
-            }
+            let ang0 = self.tiltFromCorners(q.quad) ?? 0
+            var ang = ang0
             let prefix = q.doc ? "文档分割 · " : ""
             var perspNote = ""
             // 透视：只在这里尝试；被闸拒或展开失败都不丢后面的旋转老路
@@ -1532,12 +1597,17 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
                 if let gate = q.gate {
                     perspNote = "透视跳过（\(gate)）"
                 } else if let pc = self.perspectiveCorrect(base, quad: q.quad, scale: scaleUpOn ? 1.5 : 1.0) {
-                    let lines = self.mergeVisualLines(self.runOCR(pc, roi: nil, roiOnly: false, small: smallOn))
+                    let pcF = Self.applyFilters(pc, opts.filter)
+                    let lines = self.mergeVisualLines(self.runOCR(pcF, roi: nil, roiOnly: false, small: smallOn))
                     if self.hasStrongLine(lines) {
-                        return PhotoOCR(lines: lines, pathNote: prefix + "透视 \(self.fmtDeg(ang))°")
+                        return PhotoOCR(lines: lines, pathNote: prefix + "透视 \(self.fmtDeg(ang0))°")
                     }
                     perspNote = "透视未成，回退"
                 }
+            }
+            // 6.35 倾斜精修：只有透视没走通、回退到旋转路径，且角点角度本身 >1° 才细化（避免白跑快识）
+            if fineOn && abs(ang0) * 180 / CGFloat.pi > 1.0 {
+                ang = self.refineAngle(base, aroundDeg: ang0 * 180 / CGFloat.pi, filter: opts.filter) * CGFloat.pi / 180
             }
             // 老路：有票边，超门槛就按角度旋转（默认 3°；倾斜精修开时门槛降到 1°）
             let tiltThresh: CGFloat = fineOn ? (1.0 * CGFloat.pi / 180) : 0.052
@@ -1551,7 +1621,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
                 pathNote = prefix + "未倾斜"
             }
             if !perspNote.isEmpty { pathNote += " · " + perspNote }
-        } else if fineOn, let ang = self.fineAngleTilt(base) {
+        } else if fineOn, let ang = self.fineAngleTilt(base, filter: opts.filter) {
             photo = self.rotateCI(base, by: -ang)
             if let r = roi {
                 box = self.rotatedROI(r, orig: origSize, angle: -ang, new: photo.extent.size)
@@ -1567,19 +1637,21 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
             pathNote = "没找到票边，多角度（\(d > 0 ? "+" : "")\(d)°）"
         }
 
+        // 6.35 滤镜只算一次：框内识别和兜底整张共用同一张滤镜图
+        let ocrPhoto = Self.applyFilters(photo, opts.filter)
         if roiOnlyOn, let b = box {
             // 只识别框内：Vision 的 regionOfInterest 直接在框区域跑，结果坐标相对框，不需要再过滤
-            let lines = self.mergeVisualLines(self.runOCR(photo, roi: b, roiOnly: true, small: smallOn))
+            let lines = self.mergeVisualLines(self.runOCR(ocrPhoto, roi: b, roiOnly: true, small: smallOn))
             if self.hasStrongLine(lines) {
                 return PhotoOCR(lines: lines, pathNote: pathNote)
             }
             // 兜底：框内没读到就退整张
-            let whole = self.mergeVisualLines(self.runOCR(photo, roi: nil, roiOnly: false, small: smallOn))
+            let whole = self.mergeVisualLines(self.runOCR(ocrPhoto, roi: nil, roiOnly: false, small: smallOn))
             if self.hasStrongLine(whole) {
                 return PhotoOCR(lines: whole, pathNote: pathNote + "·兜底整张")
             }
         } else {
-            let obs = self.runOCR(photo, roi: nil, roiOnly: false, small: smallOn)
+            let obs = self.runOCR(ocrPhoto, roi: nil, roiOnly: false, small: smallOn)
             if let b = box {
                 let inside = obs.filter {
                     b.contains(CGPoint(x: $0.boundingBox.midX, y: $0.boundingBox.midY))
@@ -1606,27 +1678,29 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     }
 
     /// 6.35 倾斜精修 · 有票边：在角点角度附近 ±2° 内以 1°→0.5° 细化，选打分最高的角度（度）
-    private func refineAngle(_ image: CIImage, aroundDeg baseDeg: CGFloat) -> CGFloat {
-        guard let small = downscaledForSearch(image) else { return baseDeg }
-        let coarse: [CGFloat] = [-2, -1, 0, 1, 2]
+    /// 先测 0° 基准分，只有候选严格高于基准才替换，避免平分时被拉到 -2°
+    private func refineAngle(_ image: CIImage, aroundDeg baseDeg: CGFloat, filter: FilterOpts) -> CGFloat {
+        guard let rawSmall = downscaledForSearch(image) else { return baseDeg }
+        let small = Self.applyFilters(rawSmall, filter)
         var bestDeg = baseDeg
-        var bestScore = -1
-        for d in coarse {
+        var bestScore = angleScore(small, deg: baseDeg)
+        for d in [-2, -1, 1, 2] as [CGFloat] {
             let sc = angleScore(small, deg: baseDeg + d)
             if sc > bestScore { bestScore = sc; bestDeg = baseDeg + d }
         }
-        // 在半度步长上再确认一次（若粗步最优在边缘，额外补一个 0.5 邻点）
-        let fine: [CGFloat] = [-0.5, 0.5]
-        for d in fine {
-            let sc = angleScore(small, deg: bestDeg + d)
-            if sc > bestScore { bestScore = sc; bestDeg = bestDeg + d }
+        if bestScore > 0 {
+            for d in [-0.5, 0.5] as [CGFloat] {
+                let sc = angleScore(small, deg: bestDeg + d)
+                if sc > bestScore { bestScore = sc; bestDeg = bestDeg + d }
+            }
         }
         return bestDeg
     }
 
     /// 6.35 倾斜精修 · 无票边：±10° 粗扫（3° 步长）再在最优附近 ±2° 细扫（1° 步长），返回弧度；都没读出号码返回 nil
-    private func fineAngleTilt(_ image: CIImage) -> CGFloat? {
-        guard let small = downscaledForSearch(image) else { return nil }
+    private func fineAngleTilt(_ image: CIImage, filter: FilterOpts) -> CGFloat? {
+        guard let rawSmall = downscaledForSearch(image) else { return nil }
+        let small = Self.applyFilters(rawSmall, filter)
         var bestDeg: CGFloat = 0
         var bestScore = -1
         var deg: CGFloat = -10
@@ -1636,6 +1710,9 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
             deg += 3
         }
         guard bestScore > 0 else { return nil }
+        // 补测 +10°（步长 3 时只扫到 8°）
+        let topSc = angleScore(small, deg: 10)
+        if topSc > bestScore { bestScore = topSc; bestDeg = 10 }
         for d in [-2, -1, 0, 1, 2] as [CGFloat] {
             let sc = angleScore(small, deg: bestDeg + d)
             if sc > bestScore { bestScore = sc; bestDeg = bestDeg + d }
@@ -1679,45 +1756,43 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         String(format: "%.1f", abs(a) * 180 / CGFloat.pi)
     }
 
-    /// 6.35 图像滤镜：红通道去红 → 灰度 → 对比 → 锐化（全关返回原图）
-    private static func applyFilters(_ image: CIImage) -> CIImage {
-        let d = UserDefaults.standard
+    /// 6.35 图像滤镜：红通道去红 → 灰度 → 对比 → 锐化（全关直接返回原图，零额外开销）
+    private static func applyFilters(_ image: CIImage, _ f: FilterOpts) -> CIImage {
+        if !f.red && !f.gray && f.contrast == 0 && f.sharpen == 0 { return image }
         var img = image
-        if d.bool(forKey: redKey) {
+        if f.red {
             // 取 R 通道复制到 G/B：红条、红章、红字会变成接近白色的高亮底，红占比差别消失
-            if let f = CIFilter(name: "CIColorMatrix") {
-                f.setValue(img, forKey: kCIInputImageKey)
-                f.setValue(CIVector(x: 1, y: 0, z: 0, w: 0), forKey: "inputRVector")
-                f.setValue(CIVector(x: 1, y: 0, z: 0, w: 0), forKey: "inputGVector")
-                f.setValue(CIVector(x: 1, y: 0, z: 0, w: 0), forKey: "inputBVector")
-                f.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
-                f.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputBiasVector")
-                if let o = f.outputImage { img = o }
+            if let flt = CIFilter(name: "CIColorMatrix") {
+                flt.setValue(img, forKey: kCIInputImageKey)
+                flt.setValue(CIVector(x: 1, y: 0, z: 0, w: 0), forKey: "inputRVector")
+                flt.setValue(CIVector(x: 1, y: 0, z: 0, w: 0), forKey: "inputGVector")
+                flt.setValue(CIVector(x: 1, y: 0, z: 0, w: 0), forKey: "inputBVector")
+                flt.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
+                flt.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputBiasVector")
+                if let o = flt.outputImage { img = o }
             }
         }
-        let gray = d.bool(forKey: grayKey)
-        let c = contrastLevel()
-        let s = sharpenLevel()
-        if gray || c > 0 {
-            if let f = CIFilter(name: "CIColorControls") {
-                f.setValue(img, forKey: kCIInputImageKey)
-                f.setValue(gray ? 0.0 : 1.0, forKey: kCIInputSaturationKey)
-                f.setValue([0.0, 1.15, 1.3, 1.5][c], forKey: kCIInputContrastKey)
-                f.setValue(1.0, forKey: kCIInputBrightnessKey)
-                if let o = f.outputImage { img = o }
+        if f.gray || f.contrast > 0 {
+            if let flt = CIFilter(name: "CIColorControls") {
+                flt.setValue(img, forKey: kCIInputImageKey)
+                flt.setValue(f.gray ? 0.0 : 1.0, forKey: kCIInputSaturationKey)
+                flt.setValue([0.0, 1.15, 1.3, 1.5][f.contrast], forKey: kCIInputContrastKey)
+                flt.setValue(1.0, forKey: kCIInputBrightnessKey)
+                if let o = flt.outputImage { img = o }
             }
         }
-        if s > 0 {
-            if let f = CIFilter(name: "CISharpenLuminance") {
-                f.setValue(img, forKey: kCIInputImageKey)
-                f.setValue([0.0, 0.3, 0.5, 0.8][s], forKey: kCIInputSharpnessKey)
-                if let o = f.outputImage { img = o }
+        if f.sharpen > 0 {
+            if let flt = CIFilter(name: "CISharpenLuminance") {
+                flt.setValue(img, forKey: kCIInputImageKey)
+                flt.setValue([0.0, 0.3, 0.5, 0.8][f.sharpen], forKey: kCIInputSharpnessKey)
+                if let o = flt.outputImage { img = o }
             }
         }
         return img
     }
 
     /// 同步跑一次文字识别（后台线程用）。roiOnly=true 时只识别 roi 区域（Vision 的 regionOfInterest）
+    /// 图像滤镜由调用方提前套好（同一张图多次 OCR 共用，避免重复算）
     private func runOCR(_ image: CIImage, roi: CGRect?, roiOnly: Bool, small: Bool) -> [VNRecognizedTextObservation] {
         let req = VNRecognizeTextRequest()
         req.recognitionLevel = .accurate
@@ -1727,8 +1802,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         if roiOnly, let r = roi {
             req.regionOfInterest = r
         }
-        let input = Self.applyFilters(image)
-        let handler = VNImageRequestHandler(ciImage: input, orientation: .up, options: [:])
+        let handler = VNImageRequestHandler(ciImage: image, orientation: .up, options: [:])
         do {
             try handler.perform([req])
         } catch {
