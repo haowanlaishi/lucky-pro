@@ -1,6 +1,12 @@
 name: Build Unsigned iOS
-
-on: [workflow_dispatch]
+run-name: ${{ inputs.desc != '' && format('Build Unsigned iOS · {0}', inputs.desc) || github.workflow }}
+on:
+  workflow_dispatch:
+    inputs:
+      desc:
+        description: '构建说明（可选，填了显示在运行列表；留空保持现在的显示）'
+        required: false
+        default: ''
 
 jobs:
   build:
