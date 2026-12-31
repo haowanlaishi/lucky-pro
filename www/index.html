@@ -4110,6 +4110,26 @@ function scnParse(line, type){
   let s=scnHalf(line);
   s=s.replace(/＋/g,'+');
 
+  // 6.36：双色球行尾「蓝球+倍数」粘连（12[1倍] 的 '[' 被 OCR 认成 1 → 1211倍]）
+  // 按 蓝球(1–2位,1–16) + 误读的 '1' + 倍数(1–2位,1–99) 枚举，唯一解才还原蓝球并去掉尾巴
+  if(type==='ssq'){
+    const cut0=s.indexOf('-');
+    if(cut0>=0){
+      const rm=s.slice(cut0+1).match(/^\s*(\d+)\s*倍\s*[\]】)）1]?\s*$/);
+      if(rm){
+        const ds=rm[1], cand=[];
+        for(let len=1; len<=2 && len<ds.length; len++){
+          const b=Number(ds.slice(0,len)), rem=ds.slice(len);
+          if(b>=bg.min && b<=bg.max && /^1\d{1,2}$/.test(rem)){
+            const mult=Number(rem.slice(1));
+            if(mult>=1 && mult<=99) cand.push(b);
+          }
+        }
+        if(cand.length===1) s=s.slice(0,cut0+1)+' '+cand[0]+' ';
+      }
+    }
+  }
+
   // 复式票面：先摘出两组【…】（也认 [..]），分别当前区/后区
   // 6.31：方括号里必须是纯数字+分隔符才算复式区；[1倍][2倍][追加] 这类倍数尾巴不当复式，留给后面的清洗剥掉
   let brF=null, brB=null;
@@ -4224,7 +4244,9 @@ function scnNoise(line){
   if(/[\u2460-\u24FF\u3251-\u325F\u32B1-\u32BF]/.test(t)) return true;
   if(/[:：]/.test(t)) return true;
   if(/20\d{2}\s*[-\/年.]/.test(t)) return true;
-  if(/\d{1,2}\s*[-\/]\s*\d{1,2}/.test(t)) return true;
+  // 6.36：含 5 个及以上两位号码的行是号码行，不按日期误归票面信息
+  const smallCnt=(scnHalf(t).match(/\d+/g)||[]).filter(x=>x.length<=2).length;
+  if(smallCnt<5 && /\d{1,2}\s*[-\/]\s*\d{1,2}/.test(t)) return true;
   if(/[年月日]/.test(t)) return true;
   if(/第\s*\d+\s*期/.test(t)) return true;
   if(/\d{8,}/.test(t)) return true;
