@@ -1553,38 +1553,46 @@ function hcAdd(type,rec){
   if(!h.last || Number(rec.issue)>Number(h.last)) h.last=rec.issue;
   h.count++;
 }
-async function hcLoad(){
-  if(HIST) return HIST;
+let hcLoadPromise=null;
+function hcLoad(){
+  if(HIST) return Promise.resolve(HIST);
+  if(hcLoadPromise) return hcLoadPromise;
   HIST={};
-  let txt='';
-  try{
-    const r=await fetch('hist.txt');
-    if(r.ok) txt=await r.text();
-  }catch(e){}
-  if(!txt) throw new Error('no hist');
-  let cur=null;
-  txt.split('\n').forEach(raw=>{
-    const line=raw.trim();
-    if(!line) return;
-    if(line.charAt(0)==='#'){
-      const body=line.slice(1).trim();
-      const m=body.match(/^(dlt|qxc|ssq)\s+(\d+)\s+(\S+)/);
-      if(m){
-        HIST[m[1]]={first:new Map(),second:new Map(),seen:new Set(),draws:[],last:m[3],base:+m[2],count:0};
-        cur=null; return;
+  const p=(async()=>{
+    let txt='';
+    try{
+      const r=await fetch('hist.txt');
+      if(r.ok) txt=await r.text();
+    }catch(e){}
+    if(!txt) throw new Error('no hist');
+    let cur=null;
+    txt.split('\n').forEach(raw=>{
+      const line=raw.trim();
+      if(!line) return;
+      if(line.charAt(0)==='#'){
+        const body=line.slice(1).trim();
+        const m=body.match(/^(dlt|qxc|ssq)\s+(\d+)\s+(\S+)/);
+        if(m){
+          HIST[m[1]]={first:new Map(),second:new Map(),seen:new Set(),draws:[],last:m[3],base:+m[2],count:0};
+          cur=null; return;
+        }
+        if(/^(dlt|qxc|ssq)$/.test(body)){ cur=body; return; }
+        const d=body.match(/(\d{4}-\d{2}-\d{2})/);
+        if(d) HIST_DATE=d[1];
+        return;
       }
-      if(/^(dlt|qxc|ssq)$/.test(body)){ cur=body; return; }
-      const d=body.match(/(\d{4}-\d{2}-\d{2})/);
-      if(d) HIST_DATE=d[1];
-      return;
-    }
-    if(cur) hcAdd(cur, hcParseLine(cur,line));
-  });
-  try{
-    const x=JSON.parse(localStorage.getItem(HC_X_KEY)||'{}');
-    Object.keys(x).forEach(t=>{ (x[t]||[]).forEach(l=>hcAdd(t, hcParseLine(t,l))); });
-  }catch(e){}
-  return HIST;
+      if(cur) hcAdd(cur, hcParseLine(cur,line));
+    });
+    try{
+      const x=JSON.parse(localStorage.getItem(HC_X_KEY)||'{}');
+      Object.keys(x).forEach(t=>{ (x[t]||[]).forEach(l=>hcAdd(t, hcParseLine(t,l))); });
+    }catch(e){}
+    return HIST;
+  })();
+  hcLoadPromise=p;
+  p.then(()=>{ if(hcLoadPromise===p) hcLoadPromise=null; },
+         ()=>{ if(hcLoadPromise===p){ hcLoadPromise=null; HIST=null; } });
+  return p;
 }
 function hcToday(){
   const d=new Date();
@@ -4033,6 +4041,13 @@ function hmRefresh(){
 function hmShow(){
   const el=$('hm'); if(!el) return;   // 6.30：单式、复式都弹这颗菜单
   hmRefresh();
+  // 6.36：收藏页不显示「扫描号码」；每次弹菜单都复查一次插件，避免 bridge 晚就绪导致入口一直隐藏
+  const sc=$('hmScan');
+  if(sc){
+    let ok=false;
+    try{ ok=!!scanPlugin(); }catch(e){}
+    sc.style.display=(state.view!=='star' && ok) ? '' : 'none';
+  }
   el.classList.remove('on'); void el.offsetWidth; el.classList.add('on');
   clearTimeout(hmTimer);
   // 5 秒自动淡出；一旦点过「记录查重」（查重开启），不再自动消失，等手动关
@@ -4066,7 +4081,7 @@ function scanAndFill(){
     const raw=(r&&r.lines)||[];
     const lines=raw.map(x=>String(x||'').trim()).filter(Boolean);
     if(!lines.length){ toast('没读到内容，换个角度再试'); return; }
-    scnRun(lines);
+    scnRun(lines).catch(()=>toast('解析失败，请重试'));
   }).catch(e=>{
     const msg=String((e&&(e.message||e.error||e))||'');
     if(msg.indexOf('取消')<0) toast(msg||'扫描失败');
@@ -4396,14 +4411,15 @@ function scnAssemble(lines, type){
   }
   return out;
 }
-function scnRun(lines){
+async function scnRun(lines){
   scnState.type=state.type;
   scnState.mode=state.mode;   // 6.30：面板严格跟随当前选号模式
   scnState.showAll=false;
   const more=$('scnMore'); if(more) more.textContent='显示全部';
   scnState.rows=[];
   const seen={};
-  hcLoad().catch(()=>{});
+  // 6.36：先等本地历史加载完再判重号，避免冷启动扫码时历史未就绪被误标「新增」
+  try{ await hcLoad(); }catch(e){}
   const gk=LOT[scnState.type].groups;
   const blocks=scnAssemble(lines, scnState.type);   // 6.32：先把跨行块合并成逻辑行
   blocks.forEach(blk=>{
@@ -4426,6 +4442,12 @@ function scnRun(lines){
     if(p.ok){
       row.ok=true; row.nums=p.nums; row.bets=p.bets; row.multi=p.multi; row.text=scnText(row);
       const k=gk[0].id+'='+(p.nums[gk[0].id]||[]).join(',')+'|'+gk[1].id+'='+(p.nums[gk[1].id]||[]).join(',');
+      if(seen[k]){
+        // 6.36：同批出现完全相同的号码（多帧累积重复/真重复票）：保留显示但不默认勾，用户可手动勾
+        row.tag='同批重复'; row.cls='bad'; row.selectable=true; row.checked=false;
+        scnState.rows.push(row); return;
+      }
+      seen[k]=1;
       if(scnInRecords(scnState.type, p.nums)){
         row.tag='已在记录中'; row.cls='bad'; row.selectable=true;
       }else if(p.multi){
@@ -4449,7 +4471,6 @@ function scnRun(lines){
         }
         row.selectable=true;
       }
-      seen[k]=1;
     }else if(scnNoise(line)){
       row.noise=true; row.tag='票面信息'; row.cls='bad';
     }else{
@@ -4513,7 +4534,7 @@ function scnWrite(){
     r.checked=false; r.selectable=false; r.tag='已在记录中'; r.cls='bad';
   });
   save(); renderList(); updateBadge();
-  toast('已写入 '+rows.length+' 注 / '+price+' 元'+(isAppend?'（追加）':''));
+  toast('已写入 '+total+' 注 / '+price+' 元'+(isAppend?'（追加）':''));
   scnRender();
 }
 (function bindScn(){
@@ -4557,7 +4578,7 @@ function scnWrite(){
   // 6.17：只有真装了 LuckyScan 原生插件才露出这颗胶囊；bridge 可能晚于脚本就绪，补两次检查
   const scan=$('hmScan');
   if(scan){
-    const showScan=()=>{ try{ if(scanPlugin()){ scan.style.display=''; /* 6.33：插件晚就绪时，补渲染空状态的扫码图标 */
+    const showScan=()=>{ try{ if(scanPlugin()){ scan.style.display=(state.view==='star') ? 'none' : ''; /* 6.33：插件晚就绪时，补渲染空状态的扫码图标 */
       const eEl=$('etScan'), hEl=$('hl');
       if(!eEl && hEl && hEl.querySelector('.et') && state.view!=='star') renderList(); } }catch(e){} };
     showScan();
