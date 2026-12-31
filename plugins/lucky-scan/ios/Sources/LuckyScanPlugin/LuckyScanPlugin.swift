@@ -507,8 +507,9 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         hint.textColor = UIColor(white: 1, alpha: 0.55)
         hint.font = .systemFont(ofSize: 11)
         hint.textAlignment = .center
+        // UIStackView 只有 setCustomSpacing(_:after:)，在 hint 之前给上一行加间距
+        if let prev = stack.arrangedSubviews.last { stack.setCustomSpacing(8, after: prev) }
         stack.addArrangedSubview(hint)
-        stack.setCustomSpacing(6, before: hint)
 
         NSLayoutConstraint.activate([
             p.topAnchor.constraint(equalTo: gearButton.bottomAnchor, constant: 8),
