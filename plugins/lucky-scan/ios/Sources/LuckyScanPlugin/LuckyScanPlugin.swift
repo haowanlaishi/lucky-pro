@@ -131,14 +131,6 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
             UserDefaults.standard.register(defaults: [it.key: it.def])
         }
         UserDefaults.standard.register(defaults: [Self.okFxKey: Self.okFxDefault])
-        // 一次性清理已废弃的实验 key（6.35 图像滤镜/抓帧策略），清过写标记，以后启动跳过
-        let clean635Key = "luckyscan.tune.clean635"
-        if !UserDefaults.standard.bool(forKey: clean635Key) {
-            for k in ["gray", "red", "contrast", "sharpen", "burst2", "fineTilt", "captureOpt"] {
-                UserDefaults.standard.removeObject(forKey: "luckyscan.tune." + k)
-            }
-            UserDefaults.standard.set(true, forKey: clean635Key)
-        }
         // 旧版存的 0（无）或非法值 → 迁移到默认档「填充放大」
         if !(1...3).contains(UserDefaults.standard.integer(forKey: Self.okFxKey)) {
             UserDefaults.standard.set(Self.okFxDefault, forKey: Self.okFxKey)
