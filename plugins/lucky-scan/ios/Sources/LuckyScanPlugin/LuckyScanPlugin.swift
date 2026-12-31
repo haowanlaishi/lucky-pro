@@ -130,11 +130,6 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         for it in Self.tuneItems {
             UserDefaults.standard.register(defaults: [it.key: it.def])
         }
-        // 清掉已删除的「图像滤镜 / 抓帧策略」临时实验开关旧值，避免实机残留
-        for k in ["luckyscan.tune.gray", "luckyscan.tune.red", "luckyscan.tune.contrast", "luckyscan.tune.sharpen",
-                  "luckyscan.tune.burst2", "luckyscan.tune.fineTilt", "luckyscan.tune.captureOpt"] {
-            UserDefaults.standard.removeObject(forKey: k)
-        }
         UserDefaults.standard.register(defaults: [Self.okFxKey: Self.okFxDefault])
         // 旧版存的 0（无）或非法值 → 迁移到默认档「填充放大」
         if !(1...3).contains(UserDefaults.standard.integer(forKey: Self.okFxKey)) {
@@ -288,10 +283,8 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     private static let okFxTitles = ["填充", "放大", "填充放大"]
 
     private static func tuneFlag(_ tag: Int) -> Bool {
-        if let it = tuneItems.first(where: { $0.tag == tag }) {
-            return UserDefaults.standard.bool(forKey: it.key)
-        }
-        return false
+        guard let it = tuneItems.first(where: { $0.tag == tag }) else { return false }
+        return UserDefaults.standard.bool(forKey: it.key)
     }
 
     private static func okFx() -> Int {
@@ -355,18 +348,11 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         view.addSubview(p)
         tunePanel = p
 
-        // 6.35：内容放进 UIScrollView，面板最大高度到安全区上方，超出可上下滑动
-        let sc = UIScrollView()
-        sc.translatesAutoresizingMaskIntoConstraints = false
-        sc.showsVerticalScrollIndicator = true
-        sc.alwaysBounceVertical = true
-        p.addSubview(sc)
-
         let stack = UIStackView()
         stack.axis = .vertical
         stack.spacing = 4
         stack.translatesAutoresizingMaskIntoConstraints = false
-        sc.addSubview(stack)
+        p.addSubview(stack)
 
         for it in Self.tuneItems {
             let row = UIStackView()
@@ -423,7 +409,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         seg.setTitleTextAttributes(selectedAttrs, for: .selected)
         seg.addTarget(self, action: #selector(okFxChanged(_:)), for: .valueChanged)
         stack.addArrangedSubview(seg)
-        stack.setCustomSpacing(8, after: seg)
+        stack.setCustomSpacing(6, after: seg)
         okFxControl = seg
 
         let hint = UILabel()
@@ -431,48 +417,17 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         hint.textColor = UIColor(white: 1, alpha: 0.55)
         hint.font = .systemFont(ofSize: 11)
         hint.textAlignment = .center
-        // UIStackView 只有 setCustomSpacing(_:after:)，在 hint 之前给上一行加间距
-        if let prev = stack.arrangedSubviews.last { stack.setCustomSpacing(8, after: prev) }
         stack.addArrangedSubview(hint)
 
         NSLayoutConstraint.activate([
             p.topAnchor.constraint(equalTo: gearButton.bottomAnchor, constant: 8),
             p.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
             p.widthAnchor.constraint(equalToConstant: 252),
-            p.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
-            sc.topAnchor.constraint(equalTo: p.topAnchor, constant: 10),
-            sc.leadingAnchor.constraint(equalTo: p.leadingAnchor, constant: 12),
-            sc.trailingAnchor.constraint(equalTo: p.trailingAnchor, constant: -12),
-            sc.bottomAnchor.constraint(equalTo: p.bottomAnchor, constant: -10),
-            stack.topAnchor.constraint(equalTo: sc.contentLayoutGuide.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: sc.contentLayoutGuide.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: sc.contentLayoutGuide.trailingAnchor),
-            stack.bottomAnchor.constraint(equalTo: sc.contentLayoutGuide.bottomAnchor),
-            stack.widthAnchor.constraint(equalTo: sc.frameLayoutGuide.widthAnchor)
+            stack.topAnchor.constraint(equalTo: p.topAnchor, constant: 10),
+            stack.leadingAnchor.constraint(equalTo: p.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: p.trailingAnchor, constant: -12),
+            stack.bottomAnchor.constraint(equalTo: p.bottomAnchor, constant: -10)
         ])
-        // 内容不多时面板高度贴合内容；内容超出安全区时该约束被打破，改为滚动
-        let fit = p.heightAnchor.constraint(equalTo: stack.heightAnchor, constant: 20)
-        fit.priority = UILayoutPriority(750)
-        fit.isActive = true
-    }
-
-    private func makeSegControl(_ titles: [String], selected: Int, action: Selector) -> UISegmentedControl {
-        let seg = UISegmentedControl(items: titles)
-        seg.selectedSegmentIndex = min(max(selected, 0), titles.count - 1)
-        seg.selectedSegmentTintColor = tint
-        seg.heightAnchor.constraint(equalToConstant: 30).isActive = true
-        let normalAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: 9, weight: .regular),
-            .foregroundColor: UIColor.white
-        ]
-        let selectedAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: 9, weight: .semibold),
-            .foregroundColor: UIColor.white
-        ]
-        seg.setTitleTextAttributes(normalAttrs, for: .normal)
-        seg.setTitleTextAttributes(selectedAttrs, for: .selected)
-        seg.addTarget(self, action: action, for: .valueChanged)
-        return seg
     }
 
     @objc private func tapGear() {
@@ -492,10 +447,9 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     }
 
     @objc private func tuneSwitchChanged(_ sw: UISwitch) {
-        if let it = Self.tuneItems.first(where: { $0.tag == sw.tag }) {
-            UserDefaults.standard.set(sw.isOn, forKey: it.key)
-            if it.key == Self.autoShotKey { autoShotToggled(sw.isOn) }
-        }
+        guard let it = Self.tuneItems.first(where: { $0.tag == sw.tag }) else { return }
+        UserDefaults.standard.set(sw.isOn, forKey: it.key)
+        if it.key == Self.autoShotKey { autoShotToggled(sw.isOn) }
     }
 
     /// 面板里拨「自动抓帧」：关 → 立即取消待拍定时器；开 → 本轮没拍过且空闲时重新开始 1.5s 倒计时
@@ -524,11 +478,6 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         }
         for sw in tuneSwitches {
             if let it = Self.tuneItems.first(where: { $0.tag == sw.tag }) { sw.isOn = it.def }
-        }
-        // 顺手清掉已删除的临时实验 key
-        for k in ["luckyscan.tune.gray", "luckyscan.tune.red", "luckyscan.tune.contrast", "luckyscan.tune.sharpen",
-                  "luckyscan.tune.burst2", "luckyscan.tune.fineTilt", "luckyscan.tune.captureOpt"] {
-            UserDefaults.standard.removeObject(forKey: k)
         }
         UserDefaults.standard.set(Self.okFxDefault, forKey: Self.okFxKey)
         okFxControl?.selectedSegmentIndex = Self.okFxDefault - 1
@@ -1333,6 +1282,10 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
             guard !self.done else { return }
             self.succeed(with: lines, diag: diag)
         }
+    }
+
+    private func fmtDeg(_ a: CGFloat) -> String {
+        String(format: "%.1f", abs(a) * 180 / CGFloat.pi)
     }
 
     /// 同步跑一次文字识别（后台线程用）。roiOnly=true 时只识别 roi 区域（Vision 的 regionOfInterest）
