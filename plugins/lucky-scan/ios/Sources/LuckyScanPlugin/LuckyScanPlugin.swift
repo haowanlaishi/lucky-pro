@@ -1458,7 +1458,7 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
                         perspNote = "透视跳过（\(gate)）"
                     } else if let pc = self.perspectiveCorrect(base, quad: q.quad, scale: scaleUpOn ? 1.5 : 1.0) {
                         let lines = self.mergeVisualLines(self.runOCR(pc, roi: nil, roiOnly: false, small: smallOn))
-                        lastOcrText = lines.map { $0.text }
+                        lastOcrText = lines
                         if self.hasStrongLine(lines) {
                             self.finishPhoto(lines, pathNote: prefix + "透视 \(self.fmtDeg(ang))°", t0: t0,
                                              showDiag: showDiag, rotationDeg: 0, ocrText: lastOcrText,
@@ -1493,7 +1493,7 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
             if roiOnlyOn, let b = box {
                 // 只识别框内：Vision 的 regionOfInterest 直接在框区域跑，结果坐标相对框，不需要再过滤
                 let lines = self.mergeVisualLines(self.runOCR(photo, roi: b, roiOnly: true, small: smallOn))
-                lastOcrText = lines.map { $0.text }
+                lastOcrText = lines
                 if self.hasStrongLine(lines) {
                     self.finishPhoto(lines, pathNote: pathNote, t0: t0, showDiag: showDiag,
                                      rotationDeg: rotationDeg, ocrText: lastOcrText,
@@ -1502,7 +1502,7 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
                 }
                 // 兜底：框内没读到就退整张
                 let whole = self.mergeVisualLines(self.runOCR(photo, roi: nil, roiOnly: false, small: smallOn))
-                lastOcrText = whole.map { $0.text }
+                lastOcrText = whole
                 if self.hasStrongLine(whole) {
                     self.finishPhoto(whole, pathNote: pathNote + "·兜底整张", t0: t0, showDiag: showDiag,
                                      rotationDeg: rotationDeg, ocrText: lastOcrText,
@@ -1516,7 +1516,7 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
                         b.contains(CGPoint(x: $0.boundingBox.midX, y: $0.boundingBox.midY))
                     }
                     let lines = self.mergeVisualLines(inside)
-                    lastOcrText = lines.map { $0.text }
+                    lastOcrText = lines
                     if self.hasStrongLine(lines) {
                         self.finishPhoto(lines, pathNote: pathNote, t0: t0, showDiag: showDiag,
                                          rotationDeg: rotationDeg, ocrText: lastOcrText,
@@ -1526,7 +1526,7 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
                     // 兜底：框内没读到完整号码，退整张再判一次
                     if inside.count != obs.count {
                         let whole = self.mergeVisualLines(obs)
-                        lastOcrText = whole.map { $0.text }
+                        lastOcrText = whole
                         if self.hasStrongLine(whole) {
                             self.finishPhoto(whole, pathNote: pathNote + "·兜底整张", t0: t0, showDiag: showDiag,
                                              rotationDeg: rotationDeg, ocrText: lastOcrText,
@@ -1536,7 +1536,7 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
                     }
                 } else {
                     let lines = self.mergeVisualLines(obs)
-                    lastOcrText = lines.map { $0.text }
+                    lastOcrText = lines
                     if self.hasStrongLine(lines) {
                         self.finishPhoto(lines, pathNote: pathNote, t0: t0, showDiag: showDiag,
                                          rotationDeg: rotationDeg, ocrText: lastOcrText,
