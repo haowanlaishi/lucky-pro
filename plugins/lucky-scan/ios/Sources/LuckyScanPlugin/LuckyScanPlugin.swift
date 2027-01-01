@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import AVFoundation
 import Vision
+import VisionKit
 import QuartzCore
 import CoreImage
 import Capacitor
@@ -53,8 +54,7 @@ public class LuckyScanPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 }
 
-// 6.18：改用视频流取帧（AVCaptureVideoDataOutput），不再调 capturePhoto —— 系统快门声随之消失。
-// 相机一开就连续识别（每 0.45s 一帧），识别到号码自动收工；引导框加四角描边 + 扫描光带，成功时变绿放大。
+// 6.15-scan：彩票票面号码扫描（抓帧 12MP 照片识别 + 实时 VisionKit DataScanner，不落盘）
 
 /// 合并后的一个视觉行：文本 + 在画面里的纵向位置（Vision 归一化，原点左下）
 private struct VisualLine {
@@ -63,14 +63,15 @@ private struct VisualLine {
     let height: CGFloat
 }
 
-final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputSampleBufferDelegate, AVCapturePhotoCaptureDelegate {
+final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDelegate {
 
     var onFinish: (([String], String?) -> Void)?
 
     private let session = AVCaptureSession()
-    private let videoOutput = AVCaptureVideoDataOutput()
-    private let videoQueue = DispatchQueue(label: "lucky.scan.video")
+    private let sessionQueue = DispatchQueue(label: "lucky.scan.session")
     private var previewLayer: AVCaptureVideoPreviewLayer?
+    private var liveScanner: UIViewController?
+    private var liveTimer: Timer?
 
     private let dimLayer = CAShapeLayer()
     private let boxLayer = CAShapeLayer()
@@ -88,33 +89,23 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
 
     private let photoOutput = AVCapturePhotoOutput()
     private var photoReady = false
-    private var videoReady = false
-    /// true = 实时（视频流取帧，无声）；false = 抓帧（拍一张照片，有快门声）。进来固定是抓帧
+    /// true = 实时（VisionKit DataScannerViewController 实时文本）；false = 抓帧（12MP 照片，有快门声）。记住上次切换结果
     private var liveMode = false
 
     private var busy = false
     private var done = false
-    private var lastTry: CFTimeInterval = 0
-    private let tryInterval: CFTimeInterval = 0.45
     /// 多帧累积的行：按画面里的纵向位置归并，同一位置只留一条（数字更多的），避免同一注反复出现
     private var collected: [(sig: String, text: String, midY: CGFloat, height: CGFloat)] = []
     /// 连续多少帧行数没增长且本帧覆盖全部累积行
     private var noGrowStreak = 0
-    private var firstTry: CFTimeInterval = 0
     private let maxScanTime: CFTimeInterval = 6.0
     /// 引导框换算出的 Vision 归一化识别区域（原点左下），由主线程算、取帧线程读
     private var roiRect: CGRect?
     private var cameraDevice: AVCaptureDevice?
-    /// 当前采集格式是不是实时用的 4K（nil = 还没配过）
-    private var formatIsLive: Bool?
     /// 抓帧进场自动拍一次的定时器（老版本是 1.3s，这里用 1.5s）
     private var autoTimer: Timer?
     /// 本轮已经自动拍过（或用户手动拍过），就不再自动拍
     private var autoShotDone = false
-    /// 取帧计数：每 5 帧重估一次票面倾斜
-    private var frameIndex = 0
-    /// 当前票面倾斜角（弧度，正=上边向右上翘）；0 表示不旋转
-    private var tiltAngle: CGFloat = 0
 
     private let tint = UIColor(red: 0.18, green: 0.66, blue: 0.58, alpha: 1)
     private let okTint = UIColor(red: 0.24, green: 0.86, blue: 0.62, alpha: 1)
@@ -124,8 +115,8 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
-        // 每次进来都默认抓帧（稳定准确更好），不记忆上次选择；实时只是本页内的临时切换
-        liveMode = false
+        // 恢复上次选择的模式；没切过默认抓帧
+        liveMode = UserDefaults.standard.bool(forKey: Self.liveModeKey)
         // 调参开关的默认值（register 不落盘，只是补默认）
         for it in Self.tuneItems {
             UserDefaults.standard.register(defaults: [it.key: it.def])
@@ -149,6 +140,8 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         cancelAutoShot()
+        cancelLiveTimer()
+        stopLiveScanner()
         scanLayer.removeAllAnimations()
         stopSessionIfNeeded()
     }
@@ -279,6 +272,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     private static func autoShotOn() -> Bool { tuneFlag(13) }
     /// 成功动效：1=填充 2=放大 3=填充放大（3 档单选，跨启动保留；旧值 0/未设置 → 默认 3=填充放大）
     private static let okFxKey = "luckyscan.tune.okFx"
+    private static let liveModeKey = "luckyscan.mode.live"
     private static let okFxDefault = 3
     private static let okFxTitles = ["填充", "放大", "填充放大"]
 
@@ -490,19 +484,20 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         }
     }
 
-    /// 模式切换后同步界面：抓帧模式显示按钮、停掉实时累积与扫描线
+    /// 模式切换后同步界面：实时用系统 DataScanner 时隐藏取景框/扫描线/照片预览，只保留提示和按钮
     private func applyModeUI() {
-        // 先配好采集格式，再挂/摘输出：避免在 4K 格式上挂照片输出这种别扭的中间状态
-        syncCaptureFormat()
-        syncOutputs()
         modeButton.setTitle(liveMode ? "实时" : "抓帧", for: .normal)
         modeButton.setTitleColor(liveMode ? tint : okTint, for: .normal)
         modeButton.layer.borderColor = (liveMode ? tint : okTint).withAlphaComponent(0.7).cgColor
         shotButton.isHidden = liveMode
-        scanLayer.isHidden = false
+        dimLayer.isHidden = liveMode
+        boxLayer.isHidden = liveMode
+        cornerLayer.isHidden = liveMode
+        scanLayer.isHidden = liveMode
+        previewLayer?.isHidden = liveMode
         resetCollect()
         if liveMode {
-            setTip("让票边与绿框平行，正在识别…")
+            setTip("对准票面，正在实时识别…")
         } else if Self.autoShotOn() {
             setTip("对准票面，会自动抓一张；没抓准就点「抓一帧」重拍")
         } else {
@@ -534,76 +529,169 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
     private func resetCollect() {
         collected.removeAll()
         noGrowStreak = 0
-        firstTry = 0
-        frameIndex = 0
-        tiltAngle = 0
-    }
-
-    /// 按模式切换采集格式：抓帧用 .photo（12MP 4:3 全画幅，上下比 16:9 多不少），实时回到 4K
-    private func syncCaptureFormat() {
-        guard session.isRunning, let device = cameraDevice else { return }
-        if formatIsLive == liveMode { return }
-        session.beginConfiguration()
-        if liveMode {
-            session.sessionPreset = .inputPriority
-            if !applyBestFormat(device) {
-                session.sessionPreset = .hd1920x1080
-            }
-        } else {
-            session.sessionPreset = .photo
-        }
-        session.commitConfiguration()
-        formatIsLive = liveMode
-        if let conn = videoOutput.connection(with: .video), conn.isVideoOrientationSupported {
-            conn.videoOrientation = .portrait
-        }
-        // 4:3 和 16:9 的可见区域不同，框的换算要跟着重算一次
-        DispatchQueue.main.async {
-            if !self.done { self.layoutOverlay() }
-        }
-    }
-
-    /// 换输出：实时只要视频流、抓帧只要照片。两路不能共存，否则拍照会被视频流抢带宽拖慢，
-    /// 所以按模式互斥挂载（切换时预览会闪一下，但拍照速度回到老版本水平）
-    private func syncOutputs() {
-        guard session.isRunning else { return }
-        let addVideo = liveMode && !videoReady
-        let addPhoto = !liveMode && !photoReady
-        let dropVideo = !liveMode && videoReady
-        let dropPhoto = liveMode && photoReady
-        guard addVideo || addPhoto || dropVideo || dropPhoto else { return }
-
-        session.beginConfiguration()
-        if addVideo, session.canAddOutput(videoOutput) {
-            session.addOutput(videoOutput)
-            videoReady = true
-        }
-        if addPhoto, session.canAddOutput(photoOutput) {
-            session.addOutput(photoOutput)
-            photoReady = true
-        }
-        if dropVideo {
-            session.removeOutput(videoOutput)
-            videoReady = false
-        }
-        if dropPhoto {
-            session.removeOutput(photoOutput)
-            photoReady = false
-        }
-        session.commitConfiguration()
-
-        if let conn = videoOutput.connection(with: .video), conn.isVideoOrientationSupported {
-            conn.videoOrientation = .portrait
-        }
     }
 
     @objc private func tapMode() {
-        liveMode.toggle()
-        // 切到抓帧算新的一轮，重新允许自动拍一次；切回实时就把待拍的定时器撤掉
-        autoShotDone = false
-        cancelAutoShot()
-        applyModeUI()
+        if liveMode {
+            // 从实时切回抓帧：停掉系统实时识别，重新拉起照片相机会话
+            liveMode = false
+            UserDefaults.standard.set(false, forKey: Self.liveModeKey)
+            stopLiveScanner()
+            autoShotDone = false
+            cancelAutoShot()
+            applyModeUI()
+            resumePhotoSession()
+        } else {
+            // 从抓帧切到实时：先停照片会话释放相机，再交给 DataScanner
+            liveMode = true
+            UserDefaults.standard.set(true, forKey: Self.liveModeKey)
+            autoShotDone = false
+            cancelAutoShot()
+            resetCollect()
+            applyModeUI()
+            sessionQueue.async {
+                if self.session.isRunning { self.session.stopRunning() }
+                DispatchQueue.main.async {
+                    guard self.liveMode, !self.done else { return }
+                    self.startLiveScanner()
+                }
+            }
+        }
     }
+
+    private func resumePhotoSession(tipAfter: String? = nil) {
+        guard !done, !liveMode else { return }
+        sessionQueue.async {
+            if !self.session.isRunning { self.session.startRunning() }
+            DispatchQueue.main.async {
+                guard !self.done, !self.liveMode else { return }
+                self.applyModeUI()
+                if let tip = tipAfter { self.setTip(tip) }
+            }
+        }
+    }
+
+    private func stopLiveScanner() {
+        cancelLiveTimer()
+        if #available(iOS 16.0, *), let ds = liveScanner as? DataScannerViewController {
+            ds.stopScanning()
+        }
+        liveScanner?.willMove(toParent: nil)
+        liveScanner?.view.removeFromSuperview()
+        liveScanner?.removeFromParent()
+        liveScanner = nil
+    }
+
+    private func cancelLiveTimer() {
+        liveTimer?.invalidate()
+        liveTimer = nil
+    }
+
+    private func startLiveScanner() {
+        guard #available(iOS 16.0, *) else {
+            liveUnavailable()
+            return
+        }
+        guard DataScannerViewController.isSupported, DataScannerViewController.isAvailable else {
+            liveUnavailable()
+            return
+        }
+        let types: Set<DataScannerViewController.RecognizedDataType> = [
+            .text(languages: ["zh-Hans", "en-US"])
+        ]
+        let ds = DataScannerViewController(
+            recognizedDataTypes: types,
+            qualityLevel: .accurate,
+            recognizesMultipleItems: true,
+            isHighFrameRateTrackingEnabled: false,
+            isPinchToZoomEnabled: false,
+            isGuidanceEnabled: false,
+            isHighlightingEnabled: false
+        )
+        ds.delegate = self
+        addChild(ds)
+        view.insertSubview(ds.view, at: 0)
+        ds.view.frame = view.bounds
+        ds.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        ds.didMove(toParent: self)
+        liveScanner = ds
+        resetCollect()
+        do {
+            try ds.startScanning()
+        } catch {
+            stopLiveScanner()
+            liveMode = false
+            UserDefaults.standard.set(false, forKey: Self.liveModeKey)
+            applyModeUI()
+            resumePhotoSession(tipAfter: "实时识别不可用，已切回抓帧")
+            return
+        }
+        liveTimer?.invalidate()
+        liveTimer = Timer.scheduledTimer(withTimeInterval: maxScanTime, repeats: false) { [weak self] _ in
+            guard let self = self, self.liveMode, !self.done else { return }
+            self.liveTimer = nil
+            if !self.collected.isEmpty {
+                self.succeed(with: self.collected.map { $0.text })
+            } else {
+                self.finish(nil, "没读到号码，请靠近一点再试")
+            }
+        }
+    }
+
+    private func liveUnavailable() {
+        liveMode = false
+        UserDefaults.standard.set(false, forKey: Self.liveModeKey)
+        applyModeUI()
+        resumePhotoSession(tipAfter: "当前系统不支持实时识别，请用抓帧")
+    }
+
+    /// 系统实时识别回调的文字按行累积；判定口径与原实时一致（读到完整号码且连续稳定后收工）
+    private func consumeLiveLines(_ lines: [VisualLine]) {
+        guard liveMode, !done else { return }
+        var frameSigs: [String] = []
+        var grew = false
+        for l in lines {
+            let sig = String(l.text.filter { $0.isNumber })
+            guard sig.count >= 4 else { continue }
+            frameSigs.append(sig)
+            var bestIdx: Int?
+            var bestDelta = CGFloat.greatestFiniteMagnitude
+            for (i, c) in collected.enumerated() {
+                let d = abs(c.midY - l.midY)
+                if d < max(c.height, l.height) && d < bestDelta {
+                    bestDelta = d
+                    bestIdx = i
+                }
+            }
+            if let i = bestIdx {
+                if sig.count > collected[i].sig.count {
+                    collected[i] = (sig, l.text, l.midY, l.height)
+                }
+            } else {
+                collected.append((sig, l.text, l.midY, l.height))
+                grew = true
+            }
+        }
+        let covered = frameSigs.count >= collected.count
+        if grew || !covered || frameSigs.isEmpty {
+            noGrowStreak = 0
+        } else {
+            noGrowStreak += 1
+        }
+        let strongCount = collected.filter { $0.sig.count >= 6 }.count
+        if strongCount > 0 && noGrowStreak >= 2 {
+            succeed(with: collected.map { $0.text })
+            return
+        }
+        if collected.isEmpty {
+            setTip("把号码区对准取景范围，正在实时识别…")
+        } else if strongCount == 0 {
+            setTip("号码还不完整，再靠近一点、让号码占满画面")
+        } else {
+            setTip("已读到 \(collected.count) 行，继续补全…")
+        }
+    }
+
     @objc private func tapShot() {
         guard !done, !busy else { return }
         guard photoReady, session.isRunning else {
@@ -771,37 +859,12 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         }
 
         session.beginConfiguration()
-        if session.canAddInput(input) { session.addInput(input) }
+        if session.inputs.isEmpty, session.canAddInput(input) { session.addInput(input) }
         cameraDevice = device
-
-        if liveMode {
-            // inputPriority 才能用 activeFormat 手动指定 4K；否则 preset 会覆盖
-            session.sessionPreset = .inputPriority
-            // 尽量上 4K（3840×2160）：字更大，Vision 才不会把一行拆成两行；拿不到就退 1080p
-            if !applyBestFormat(device) {
-                session.sessionPreset = .hd1920x1080
-            }
-        } else {
-            // 抓帧用 .photo：12MP 4:3 全画幅，上下比 16:9 多出不少画面
-            session.sessionPreset = .photo
-        }
-        formatIsLive = liveMode
-
-        // 视频流取帧（无快门声），帧率交给 alwaysDiscardsLateVideoFrames 控制
-        // 4K 下用 NV12（8bit 420）而不是 BGRA：单帧 12.4MB，省下三分之二内存，Vision 同样认
-        videoOutput.alwaysDiscardsLateVideoFrames = true
-        videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange]
-        videoOutput.setSampleBufferDelegate(self, queue: videoQueue)
-
-        // 两路输出互斥：实时只要视频流、抓帧只要照片。同时挂会让 4K 视频流抢带宽，拍照变慢
-        videoReady = false
+        // 抓帧用 .photo：12MP 4:3 全画幅，上下比 16:9 多出不少画面
+        session.sessionPreset = .photo
         photoReady = false
-        if liveMode {
-            if session.canAddOutput(videoOutput) {
-                session.addOutput(videoOutput)
-                videoReady = true
-            }
-        } else if session.canAddOutput(photoOutput) {
+        if session.outputs.isEmpty, session.canAddOutput(photoOutput) {
             session.addOutput(photoOutput)
             photoReady = true
         }
@@ -821,148 +884,104 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
 
         session.commitConfiguration()
 
-        let layer = AVCaptureVideoPreviewLayer(session: session)
-        layer.videoGravity = .resizeAspectFill
-        layer.frame = view.bounds
-        view.layer.insertSublayer(layer, at: 0)
-        previewLayer = layer
-
-        if let pc = layer.connection, pc.isVideoOrientationSupported {
-            pc.videoOrientation = .portrait
-        }
-        if let conn = videoOutput.connection(with: .video), conn.isVideoOrientationSupported {
-            conn.videoOrientation = .portrait
+        if previewLayer == nil {
+            let layer = AVCaptureVideoPreviewLayer(session: session)
+            layer.videoGravity = .resizeAspectFill
+            layer.frame = view.bounds
+            layer.isHidden = liveMode
+            view.layer.insertSublayer(layer, at: 0)
+            previewLayer = layer
+            if let pc = layer.connection, pc.isVideoOrientationSupported {
+                pc.videoOrientation = .portrait
+            }
         }
 
         // previewLayer 就绪后重算一次，保证 ROI 与框的位置对得上
         layoutOverlay()
 
-        DispatchQueue.global(qos: .userInitiated).async {
-            self.session.startRunning()
-            // 相机起来后按真实挂载结果刷新一次提示，避免一进页面就误报“不支持抓帧”
+        if liveMode {
             DispatchQueue.main.async {
-                if !self.done {
+                guard self.liveMode, !self.done else { return }
+                self.startLiveScanner()
+            }
+            return
+        }
+        sessionQueue.async {
+            if !self.session.isRunning { self.session.startRunning() }
+            // 相机起来后刷新一次提示
+            DispatchQueue.main.async {
+                if !self.done, !self.liveMode {
                     self.applyModeUI()
                 }
             }
         }
     }
 
-    /// 选设备上最大的 16:9 格式（一般 3840×2160），并锁 30fps；失败返回 false 让上层退回 1080p
-    @discardableResult
-    private func applyBestFormat(_ device: AVCaptureDevice) -> Bool {
-        var best: AVCaptureDevice.Format?
-        var bestPixels = 0
-        for f in device.formats {
-            let d = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
-            guard d.width > 0, d.height > 0, Int(d.width) * 9 == Int(d.height) * 16 else { continue }
-            let ok = f.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= 30 && $0.maxFrameRate >= 30 }
-            guard ok else { continue }
-            let px = Int(d.width) * Int(d.height)
-            if px > bestPixels { bestPixels = px; best = f }
-        }
-        guard let fmt = best, bestPixels >= 1920 * 1080 else { return false }
-        do {
-            try device.lockForConfiguration()
-            device.activeFormat = fmt
-            let dur = CMTime(value: 1, timescale: 30)
-            device.activeVideoMinFrameDuration = dur
-            device.activeVideoMaxFrameDuration = dur
-            device.unlockForConfiguration()
-            return true
-        } catch {
-            return false
-        }
-    }
-
     private func stopSessionIfNeeded() {
-        if session.isRunning {
-            DispatchQueue.global(qos: .utility).async {
-                self.session.stopRunning()
-            }
+        sessionQueue.async {
+            if self.session.isRunning { self.session.stopRunning() }
         }
     }
 
     @objc private func tapClose() {
         if done { return }
         done = true
+        cancelAutoShot()
+        cancelLiveTimer()
+        stopLiveScanner()
         stopSessionIfNeeded()
         dismiss(animated: true) {
             self.onFinish?([], "已取消扫描")
         }
     }
 
-    // MARK: - 取帧
+    // MARK: - 实时（VisionKit DataScanner）
 
-    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        guard liveMode, !done, !busy else { return }
-        let now = CACurrentMediaTime()
-        if now - lastTry < tryInterval { return }
-        lastTry = now
-        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        busy = true
-
-        // 票面倾斜：每 5 帧重估一次；检测不到票边就沿用旧值，变化超过 8° 才更新（避免坐标系来回跳，位置去重才能对齐）
-        frameIndex += 1
-        if frameIndex % 5 == 1, let a = detectTilt(pixelBuffer) {
-            if abs(tiltAngle) < 0.052 || abs(a - tiltAngle) > 0.14 {
-                tiltAngle = a
+    @available(iOS 16.0, *)
+    fileprivate func liveScannerLines(_ items: [RecognizedItem]) -> [VisualLine] {
+        let screenH = max(view.bounds.height, 1)
+        var raw: [(midY: CGFloat, height: CGFloat, x: CGFloat, text: String)] = []
+        for item in items {
+            guard case .text(let textItem) = item else { continue }
+            let transcript = textItem.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+            if transcript.isEmpty { continue }
+            let bb = textItem.bounds
+            let xs = [bb.topLeft.x, bb.topRight.x, bb.bottomLeft.x, bb.bottomRight.x]
+            let ys = [bb.topLeft.y, bb.topRight.y, bb.bottomLeft.y, bb.bottomRight.y]
+            let minX = xs.min() ?? 0, minY = ys.min() ?? 0
+            let bh = max((ys.max() ?? minY) - minY, 1)
+            let parts = transcript.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            guard !parts.isEmpty else { continue }
+            let partH = bh / CGFloat(parts.count)
+            for (idx, part) in parts.enumerated() {
+                let midY = (minY + partH * (CGFloat(idx) + 0.5)) / screenH
+                raw.append((midY, max(partH / screenH, 0.001), minX, part))
             }
         }
-
-        let request = makeRecognizeRequest()
-        let handler: VNImageRequestHandler
-        if abs(tiltAngle) > 0.052 {
-            // 倾斜超过 3°：把整帧按反方向转正再识别（转正后按新尺寸重算识别区域）
-            let ci = CIImage(cvPixelBuffer: pixelBuffer)
-            var rotated = ci.transformed(by: CGAffineTransform(rotationAngle: -tiltAngle))
-            rotated = rotated.transformed(by: CGAffineTransform(translationX: -rotated.extent.minX,
-                                                              y: -rotated.extent.minY))
-            if let r = roiRect {
-                request.regionOfInterest = rotatedROI(r, orig: ci.extent.size,
-                                                      angle: -tiltAngle, new: rotated.extent.size)
+        guard !raw.isEmpty else { return [] }
+        raw.sort { $0.midY < $1.midY }
+        var groups: [[(midY: CGFloat, height: CGFloat, x: CGFloat, text: String)]] = []
+        for it in raw {
+            var placed = false
+            if let idx = groups.indices.last, let ref = groups[idx].first {
+                let overlap = min(ref.midY + ref.height / 2, it.midY + it.height / 2)
+                            - max(ref.midY - ref.height / 2, it.midY - it.height / 2)
+                let smaller = min(ref.height, it.height)
+                if smaller > 0 && overlap > smaller * 0.5 {
+                    groups[idx].append(it)
+                    placed = true
+                }
             }
-            handler = VNImageRequestHandler(ciImage: rotated, orientation: .up, options: [:])
-        } else {
-            if let roi = roiRect { request.regionOfInterest = roi }
-            // 连接方向已固定为 portrait，帧方向与预览一致
-            handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
+            if !placed { groups.append([it]) }
         }
-
-        do {
-            try handler.perform([request])
-        } catch {
-            DispatchQueue.main.async { self.busy = false }
+        return groups.map { g in
+            let ys = g.map { $0.midY }
+            let hs = g.map { $0.height }
+            let text = g.sorted { $0.x < $1.x }.map { $0.text }.joined(separator: " ")
+            return VisualLine(text: text,
+                              midY: ys.reduce(0, +) / CGFloat(max(g.count, 1)),
+                              height: hs.max() ?? 0.001)
         }
-    }
-
-    private func makeRecognizeRequest() -> VNRecognizeTextRequest {
-        let request = VNRecognizeTextRequest { [weak self] req, err in
-            guard let self = self else { return }
-            DispatchQueue.main.async {
-                self.busy = false
-                self.handleRecognition(req, err)
-            }
-        }
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = false
-        request.recognitionLanguages = ["zh-Hans", "en-US"]
-        request.minimumTextHeight = 0.008
-        return request
-    }
-
-    /// 找票面四边形，用上边相对水平的夹角度量平面内的左右倾斜；找不到票边就返回 nil（不旋转）
-    private func detectTilt(_ pixelBuffer: CVPixelBuffer) -> CGFloat? {
-        let req = VNDetectRectanglesRequest()
-        req.maximumObservations = 1
-        req.minimumAspectRatio = 0.2
-        req.minimumSize = 0.2
-        req.minimumConfidence = 0.5
-        req.quadratureTolerance = 35
-        let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
-        guard (try? handler.perform([req])) != nil,
-              let o = (req.results as? [VNRectangleObservation])?.first else { return nil }
-        return tiltFromCorners(o)
     }
 
     /// 归一化矩形（Vision 原点左下）跟着图像一起旋转后，求新尺寸下的包围盒
@@ -987,78 +1006,6 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         let bb = CGRect(x: minX / new.width, y: minY / new.height,
                         width: (maxX - minX) / new.width, height: (maxY - minY) / new.height)
         return bb.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
-    }
-
-    private func handleRecognition(_ request: VNRequest, _ error: Error?) {
-        guard !done else { return }
-        if firstTry == 0 { firstTry = CACurrentMediaTime() }
-        let timeout = CACurrentMediaTime() - firstTry > maxScanTime
-
-        // 先按几何位置把“被切碎的同一视觉行”拼回去，再累积
-        let lines = mergeVisualLinesDetailed(request.results as? [VNRecognizedTextObservation])
-
-        if lines.isEmpty && collected.isEmpty {
-            setTip("没读到文字，请靠近一点，把号码区对准框内")
-            if timeout { finish(nil, "没读到号码，请靠近一点再试") }
-            return
-        }
-
-        var frameSigs: [String] = []
-        var grew = false
-        for l in lines {
-            let sig = String(l.text.filter { $0.isNumber })
-            guard sig.count >= 4 else { continue }
-            frameSigs.append(sig)
-            // 位置去重：找纵向最接近的已有行（同一行带）→ 认定是同一注，只保留数字更多的那份，不再追加
-            var bestIdx: Int?
-            var bestDelta = CGFloat.greatestFiniteMagnitude
-            for (i, c) in collected.enumerated() {
-                let d = abs(c.midY - l.midY)
-                if d < max(c.height, l.height) && d < bestDelta {
-                    bestDelta = d
-                    bestIdx = i
-                }
-            }
-            if let i = bestIdx {
-                if sig.count > collected[i].sig.count {
-                    collected[i] = (sig, l.text, l.midY, l.height)
-                }
-            } else {
-                collected.append((sig, l.text, l.midY, l.height))
-                grew = true
-            }
-        }
-
-        // 上一帧的行里，如果有一半以上在本帧消失了，说明这一帧读到的东西比上一帧少，不算“读全了”
-        let covered = frameSigs.count >= collected.count
-        if grew || !covered || frameSigs.isEmpty {
-            noGrowStreak = 0
-        } else {
-            noGrowStreak += 1
-        }
-
-        let strongCount = collected.filter { $0.sig.count >= 6 }.count
-
-        // 收工：读到过完整号码 + 连续 2 帧行数不再增长且本帧覆盖全部累积行（票读全了就走，不熬 6 秒）
-        if (strongCount > 0 && noGrowStreak >= 2) || (timeout && !collected.isEmpty) {
-            succeed(with: collected.map { $0.text })
-            return
-        }
-
-        if timeout && collected.isEmpty {
-            finish(nil, "没读到号码，请靠近一点再试")
-            return
-        }
-
-        if strongCount == 0 {
-            if abs(tiltAngle) > 0.052 {
-                setTip("票面已自动转正 \(Int(abs(tiltAngle) * 180 / Double.pi))°，继续补全…")
-            } else {
-                setTip("号码还不完整，再靠近一点、让号码占满框")
-            }
-        } else {
-            setTip("已读到 \(collected.count) 行，继续补全…")
-        }
     }
 
     /// 把 Vision 的文本块按“同一视觉行”合并：
@@ -1490,6 +1437,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         guard !done else { return }
         done = true
         cancelAutoShot()
+        stopLiveScanner()
         let hasBet = Self.hasBetLine(lines)
         if hasBet { markSuccess() }
         stopSessionIfNeeded()
@@ -1520,6 +1468,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         if done { return }
         done = true
         cancelAutoShot()
+        stopLiveScanner()
         stopSessionIfNeeded()
         let payload = lines ?? []
         dismiss(animated: true) {
@@ -1531,8 +1480,38 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         if !done {
             done = true
             cancelAutoShot()
+            stopLiveScanner()
             stopSessionIfNeeded()
         }
         dismiss(animated: true, completion: nil)
+    }
+}
+
+@available(iOS 16.0, *)
+extension LuckyScanViewController: DataScannerViewControllerDelegate {
+    func dataScanner(_ dataScanner: DataScannerViewController, didAdd addedItems: [RecognizedItem], allItems: [RecognizedItem]) {
+        guard liveMode, !done else { return }
+        consumeLiveLines(liveScannerLines(allItems))
+    }
+
+    func dataScanner(_ dataScanner: DataScannerViewController, didUpdate updatedItems: [RecognizedItem], allItems: [RecognizedItem]) {
+        guard liveMode, !done else { return }
+        consumeLiveLines(liveScannerLines(allItems))
+    }
+
+    func dataScanner(_ dataScanner: DataScannerViewController, didRemove removedItems: [RecognizedItem], allItems: [RecognizedItem]) {
+        guard liveMode, !done else { return }
+        consumeLiveLines(liveScannerLines(allItems))
+    }
+
+    func dataScanner(_ dataScanner: DataScannerViewController, becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable) {
+        DispatchQueue.main.async {
+            guard self.liveMode, !self.done else { return }
+            self.stopLiveScanner()
+            self.liveMode = false
+            UserDefaults.standard.set(false, forKey: Self.liveModeKey)
+            self.applyModeUI()
+            self.resumePhotoSession(tipAfter: "实时识别不可用，已切回抓帧")
+        }
     }
 }
