@@ -140,16 +140,10 @@ private final class ScanDiagStore {
         dir = base.appendingPathComponent("ScanDiag", isDirectory: true)
         indexURL = dir.appendingPathComponent("index.json")
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        queue.sync { self.loadLocked() }
-    }
-
-    private func loadLocked() {
-        guard let data = try? Data(contentsOf: indexURL),
-              let arr = try? JSONDecoder().decode([ScanDiagRecord].self, from: data) else {
-            records = []
-            return
+        if let data = try? Data(contentsOf: indexURL),
+           let arr = try? JSONDecoder().decode([ScanDiagRecord].self, from: data) {
+            records = arr
         }
-        records = arr
     }
 
     private func saveIndexLocked() {
@@ -1890,7 +1884,7 @@ private final class ScanDiagCell: UITableViewCell {
     private let statusLabel = UILabel()
     private let timeLabel = UILabel()
     private let metricLabel = UILabel()
-    private let textLabel = UILabel()
+    private let snippetLabel = UILabel()
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -1931,11 +1925,11 @@ private final class ScanDiagCell: UITableViewCell {
         metricLabel.textColor = UIColor(white: 1, alpha: 0.68)
         contentView.addSubview(metricLabel)
 
-        textLabel.font = .monospacedSystemFont(ofSize: 10.5, weight: .regular)
-        textLabel.textColor = UIColor(white: 1, alpha: 0.64)
-        textLabel.numberOfLines = 2
-        textLabel.lineBreakMode = .byTruncatingTail
-        contentView.addSubview(textLabel)
+        snippetLabel.font = .monospacedSystemFont(ofSize: 10.5, weight: .regular)
+        snippetLabel.textColor = UIColor(white: 1, alpha: 0.64)
+        snippetLabel.numberOfLines = 2
+        snippetLabel.lineBreakMode = .byTruncatingTail
+        contentView.addSubview(snippetLabel)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -1965,9 +1959,9 @@ private final class ScanDiagCell: UITableViewCell {
                                   Double(r.durationMs) / 1000.0, sign, r.rotationDeg,
                                   r.hasBetLine ? "true" : "false")
         let sample = r.lines.first ?? r.ocrText.last ?? "（无识别文本）"
-        textLabel.text = r.lines.isEmpty ? "OCR: \(sample)" : sample
-        textLabel.textColor = r.lines.isEmpty ? UIColor(white: 1, alpha: 0.48) : UIColor(white: 1, alpha: 0.68)
-        textLabel.font = r.lines.isEmpty ? .systemFont(ofSize: 10.5) : .monospacedSystemFont(ofSize: 10.5, weight: .regular)
+        snippetLabel.text = r.lines.isEmpty ? "OCR: \(sample)" : sample
+        snippetLabel.textColor = r.lines.isEmpty ? UIColor(white: 1, alpha: 0.48) : UIColor(white: 1, alpha: 0.68)
+        snippetLabel.font = r.lines.isEmpty ? .systemFont(ofSize: 10.5) : .monospacedSystemFont(ofSize: 10.5, weight: .regular)
     }
 
     override func layoutSubviews() {
@@ -1981,7 +1975,7 @@ private final class ScanDiagCell: UITableViewCell {
         timeLabel.frame = CGRect(x: w - right - 62, y: 10, width: 62, height: 14)
         statusLabel.frame = CGRect(x: x, y: 10, width: max(10, textW - 66), height: 14)
         metricLabel.frame = CGRect(x: x, y: 27, width: textW, height: 14)
-        textLabel.frame = CGRect(x: x, y: 44, width: textW, height: 32)
+        snippetLabel.frame = CGRect(x: x, y: 44, width: textW, height: 32)
         thumb.layer.cornerRadius = 8
         liveThumb.layer.cornerRadius = 8
     }
