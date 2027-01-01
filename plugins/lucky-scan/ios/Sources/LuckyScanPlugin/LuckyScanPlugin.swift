@@ -5,6 +5,7 @@ import Vision
 import VisionKit
 import QuartzCore
 import CoreImage
+import ImageIO
 import Capacitor
 
 // 6.15-scan：彩票票面号码扫描（实时预览 + 引导框 + 自动抓一帧识别，不落盘）
@@ -63,6 +64,182 @@ private struct VisualLine {
     let height: CGFloat
 }
 
+/// 一次诊断记录：抓帧存原图 + 元数据，实时只存文本和过程数据
+private struct ScanDiagRecord: Codable {
+    var id: String
+    var time: String
+    var ts: Double
+    var mode: String            // "grab" / "live"
+    var ok: Bool
+    var status: String
+    var lines: [String]
+    var ocrText: [String]
+    var durationMs: Int
+    var recognizeMs: Int?
+    var rotationDeg: Double
+    var hasBetLine: Bool
+    var path: String?
+    var imageFile: String?
+    var imageW: Int?
+    var imageH: Int?
+    var endedBy: String?
+    var callbacks: Int?
+    var maxLines: Int?
+    var collected: [String]?
+}
+
+private func diagTimeString(_ date: Date) -> String {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+    return f.string(from: date)
+}
+
+private func diagPrettyJSON(_ record: ScanDiagRecord) -> String {
+    let enc = JSONEncoder()
+    enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+    if let data = try? enc.encode(record), let s = String(data: data, encoding: .utf8) { return s }
+    return ""
+}
+
+private func diagReadableText(_ r: ScanDiagRecord) -> String {
+    var out: [String] = []
+    out.append("时间: \(r.time)")
+    out.append("模式: \(r.mode == "grab" ? "抓帧" : "实时")")
+    out.append("结果: \(r.status)（ok=\(r.ok)）")
+    out.append("耗时: \(r.durationMs) ms")
+    if let ms = r.recognizeMs { out.append("识别耗时: \(ms) ms") }
+    out.append("旋转角度: \(r.rotationDeg)°")
+    out.append("hasBetLine: \(r.hasBetLine)")
+    if let e = r.endedBy { out.append("结束方式: \(e)") }
+    if let c = r.callbacks { out.append("回调次数: \(c) · 最大行数: \(r.maxLines ?? 0)") }
+    if let p = r.path, !p.isEmpty { out.append("路径: \(p)") }
+    out.append("最终号码行 lines:")
+    out.append(r.lines.isEmpty ? "（空）" : r.lines.joined(separator: "\n"))
+    out.append("OCR 原始文本:")
+    out.append(r.ocrText.isEmpty ? "（无）" : r.ocrText.joined(separator: "\n"))
+    if let c = r.collected, !c.isEmpty {
+        out.append("累积到的行:")
+        out.append(c.joined(separator: "\n"))
+    }
+    return out.joined(separator: "\n")
+}
+
+/// 诊断记录落盘：Caches/ScanDiag/index.json + 每条抓帧的原始照片文件
+private final class ScanDiagStore {
+    static let shared = ScanDiagStore()
+    private let fm = FileManager.default
+    private let queue = DispatchQueue(label: "lucky.scan.diag.store", qos: .utility)
+    let dir: URL
+    let indexURL: URL
+    private var records: [ScanDiagRecord] = []
+
+    private init() {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        dir = base.appendingPathComponent("ScanDiag", isDirectory: true)
+        indexURL = dir.appendingPathComponent("index.json")
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        queue.sync { self.loadLocked() }
+    }
+
+    private func loadLocked() {
+        guard let data = try? Data(contentsOf: indexURL),
+              let arr = try? JSONDecoder().decode([ScanDiagRecord].self, from: data) else {
+            records = []
+            return
+        }
+        records = arr
+    }
+
+    private func saveIndexLocked() {
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? enc.encode(records) else { return }
+        try? data.write(to: indexURL, options: .atomic)
+    }
+
+    func add(_ record: ScanDiagRecord, imageData: Data?) {
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            var rec = record
+            if let data = imageData, let name = rec.imageFile {
+                let url = self.dir.appendingPathComponent(name)
+                do {
+                    try data.write(to: url, options: .atomic)
+                } catch {
+                    rec.imageFile = nil
+                }
+            }
+            self.records.insert(rec, at: 0)
+            self.saveIndexLocked()
+        }
+    }
+
+    func all() -> [ScanDiagRecord] {
+        queue.sync { records }
+    }
+
+    func imageURL(for r: ScanDiagRecord) -> URL? {
+        guard let f = r.imageFile else { return nil }
+        let url = dir.appendingPathComponent(f)
+        return fm.fileExists(atPath: url.path) ? url : nil
+    }
+
+    func delete(id: String) {
+        queue.sync {
+            if let r = records.first(where: { $0.id == id }), let f = r.imageFile {
+                try? fm.removeItem(at: dir.appendingPathComponent(f))
+            }
+            records.removeAll { $0.id == id }
+            saveIndexLocked()
+        }
+    }
+
+    func clear() {
+        queue.sync {
+            for r in records {
+                if let f = r.imageFile { try? fm.removeItem(at: dir.appendingPathComponent(f)) }
+            }
+            records = []
+            if let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
+                for u in items where u.lastPathComponent != "index.json" {
+                    try? fm.removeItem(at: u)
+                }
+            }
+            saveIndexLocked()
+        }
+    }
+
+    func exportURLs() -> [URL] {
+        queue.sync {
+            var urls: [URL] = []
+            if fm.fileExists(atPath: indexURL.path) { urls.append(indexURL) }
+            for r in records {
+                if let f = r.imageFile {
+                    let u = dir.appendingPathComponent(f)
+                    if fm.fileExists(atPath: u.path) { urls.append(u) }
+                }
+            }
+            return urls
+        }
+    }
+}
+
+private func diagLoadThumbnail(_ url: URL, maxPixel: CGFloat) -> UIImage? {
+    guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+    let opts: [CFString: Any] = [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: maxPixel
+    ]
+    if let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) {
+        return UIImage(cgImage: cg)
+    }
+    return UIImage(contentsOfFile: url.path)
+}
+
 final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDelegate {
 
     var onFinish: (([String], String?) -> Void)?
@@ -91,6 +268,14 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
     private var photoReady = false
     /// true = 实时（VisionKit DataScannerViewController 实时文本）；false = 抓帧（12MP 照片，有快门声）。记住上次切换结果
     private var liveMode = false
+    private var diagNav: UINavigationController?
+    private var shotStartAt: CFTimeInterval = 0
+    private var liveStartAt: CFTimeInterval = 0
+    private var liveCallbacks = 0
+    private var liveMaxLines = 0
+    private var liveLastOcrText: [String] = []
+    private var liveActive = false
+    private var liveEndNote = ""
 
     private var busy = false
     private var done = false
@@ -141,6 +326,7 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
         super.viewWillDisappear(animated)
         cancelAutoShot()
         cancelLiveTimer()
+        recordLiveDiag(status: "页面关闭", lines: [])
         stopLiveScanner()
         scanLayer.removeAllAnimations()
         stopSessionIfNeeded()
@@ -412,6 +598,19 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
         hint.font = .systemFont(ofSize: 11)
         hint.textAlignment = .center
         stack.addArrangedSubview(hint)
+        stack.setCustomSpacing(6, after: hint)
+
+        let diagBtn = UIButton(type: .system)
+        diagBtn.setTitle("诊断记录  ›", for: .normal)
+        diagBtn.setTitleColor(okTint, for: .normal)
+        diagBtn.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
+        diagBtn.backgroundColor = tint.withAlphaComponent(0.16)
+        diagBtn.layer.cornerRadius = 9
+        diagBtn.layer.borderWidth = 1
+        diagBtn.layer.borderColor = tint.withAlphaComponent(0.55).cgColor
+        diagBtn.heightAnchor.constraint(equalToConstant: 38).isActive = true
+        diagBtn.addTarget(self, action: #selector(openDiag), for: .touchUpInside)
+        stack.addArrangedSubview(diagBtn)
 
         NSLayoutConstraint.activate([
             p.topAnchor.constraint(equalTo: gearButton.bottomAnchor, constant: 8),
@@ -438,6 +637,92 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
     @objc private func tapBackdrop() {
         tunePanel?.isHidden = true
         tuneBackdrop.isHidden = true
+    }
+
+    // MARK: - 诊断记录
+
+    private func recordGrabDiag(imageData: Data?, imageSize: CGSize?, ok: Bool, status: String,
+                                lines: [String], ocrText: [String], shotAt: CFTimeInterval,
+                                t0: CFTimeInterval, rotationDeg: CGFloat, path: String) {
+        let now = CACurrentMediaTime()
+        let date = Date()
+        let id = UUID().uuidString
+        var imgName: String?
+        if let d = imageData {
+            let head = [UInt8](d.prefix(3))
+            let isJpg = head.count >= 2 && head[0] == 0xFF && head[1] == 0xD8
+            imgName = "\(id).\(isJpg ? "jpg" : "heic")"
+        }
+        let dur = shotAt > 0 ? max(0, Int((now - shotAt) * 1000)) : 0
+        let recMs: Int? = t0 > 0 ? max(0, Int((now - t0) * 1000)) : nil
+        let rec = ScanDiagRecord(
+            id: id, time: diagTimeString(date), ts: date.timeIntervalSince1970,
+            mode: "grab", ok: ok, status: status, lines: lines, ocrText: ocrText,
+            durationMs: dur, recognizeMs: recMs, rotationDeg: Double(rotationDeg),
+            hasBetLine: Self.hasBetLine(lines), path: path, imageFile: imgName,
+            imageW: imageSize.map { Int($0.width) }, imageH: imageSize.map { Int($0.height) },
+            endedBy: nil, callbacks: nil, maxLines: nil, collected: nil
+        )
+        ScanDiagStore.shared.add(rec, imageData: imageData)
+    }
+
+    private func recordLiveDiag(status: String, lines: [String], force: Bool = false) {
+        if !force {
+            guard liveMode, liveActive else { return }
+        }
+        liveActive = false
+        liveEndNote = ""
+        let now = CACurrentMediaTime()
+        let date = Date()
+        let dur = liveStartAt > 0 ? max(0, Int((now - liveStartAt) * 1000)) : 0
+        let hasBet = Self.hasBetLine(lines)
+        let rec = ScanDiagRecord(
+            id: UUID().uuidString, time: diagTimeString(date), ts: date.timeIntervalSince1970,
+            mode: "live", ok: hasBet, status: status, lines: lines,
+            ocrText: liveLastOcrText, durationMs: dur, recognizeMs: nil, rotationDeg: 0,
+            hasBetLine: hasBet, path: nil, imageFile: nil, imageW: nil, imageH: nil,
+            endedBy: status, callbacks: liveCallbacks, maxLines: liveMaxLines,
+            collected: collected.map { $0.text }
+        )
+        ScanDiagStore.shared.add(rec, imageData: nil)
+    }
+
+    @objc private func openDiag() {
+        guard diagNav == nil else { return }
+        guard !busy else {
+            setTip("正在识别，稍后再看诊断记录")
+            return
+        }
+        tapBackdrop()
+        cancelAutoShot()
+        if liveMode {
+            cancelLiveTimer()
+            recordLiveDiag(status: "查看诊断中止", lines: [])
+            stopLiveScanner()
+        }
+        let list = ScanDiagListViewController()
+        let nav = UINavigationController(rootViewController: list)
+        nav.overrideUserInterfaceStyle = .dark
+        nav.view.frame = view.bounds
+        nav.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addChild(nav)
+        view.addSubview(nav.view)
+        nav.didMove(toParent: self)
+        list.onClose = { [weak self] in self?.closeDiag() }
+        diagNav = nav
+    }
+
+    private func closeDiag() {
+        guard let nav = diagNav else { return }
+        nav.willMove(toParent: nil)
+        nav.view.removeFromSuperview()
+        nav.removeFromParent()
+        diagNav = nil
+        if liveMode, !done {
+            startLiveScanner()
+        } else if !liveMode, Self.autoShotOn(), !done, !busy, !autoShotDone {
+            scheduleAutoShot()
+        }
     }
 
     @objc private func tuneSwitchChanged(_ sw: UISwitch) {
@@ -534,6 +819,8 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
     @objc private func tapMode() {
         if liveMode {
             // 从实时切回抓帧：停掉系统实时识别，重新拉起照片相机会话
+            cancelLiveTimer()
+            recordLiveDiag(status: "切换到抓帧", lines: [])
             liveMode = false
             UserDefaults.standard.set(false, forKey: Self.liveModeKey)
             stopLiveScanner()
@@ -588,6 +875,12 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
     }
 
     private func startLiveScanner() {
+        liveStartAt = CACurrentMediaTime()
+        liveCallbacks = 0
+        liveMaxLines = 0
+        liveLastOcrText = []
+        liveEndNote = ""
+        liveActive = false
         guard #available(iOS 16.0, *) else {
             liveUnavailable()
             return
@@ -618,7 +911,10 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
         resetCollect()
         do {
             try ds.startScanning()
+            liveActive = true
         } catch {
+            cancelLiveTimer()
+            recordLiveDiag(status: "实时启动失败", lines: [], force: true)
             stopLiveScanner()
             liveMode = false
             UserDefaults.standard.set(false, forKey: Self.liveModeKey)
@@ -631,14 +927,18 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
             guard let self = self, self.liveMode, !self.done else { return }
             self.liveTimer = nil
             if !self.collected.isEmpty {
+                self.liveEndNote = "超时带回"
                 self.succeed(with: self.collected.map { $0.text })
             } else {
+                self.liveEndNote = "超时无结果"
                 self.finish(nil, "没读到号码，请靠近一点再试")
             }
         }
     }
 
     private func liveUnavailable() {
+        cancelLiveTimer()
+        recordLiveDiag(status: "当前系统不支持实时识别", lines: [], force: true)
         liveMode = false
         UserDefaults.standard.set(false, forKey: Self.liveModeKey)
         applyModeUI()
@@ -647,7 +947,10 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
 
     /// 系统实时识别回调的文字按行累积；判定口径与原实时一致（读到完整号码且连续稳定后收工）
     private func consumeLiveLines(_ lines: [VisualLine]) {
-        guard liveMode, !done else { return }
+        guard liveMode, liveActive, !done else { return }
+        liveCallbacks += 1
+        liveMaxLines = max(liveMaxLines, lines.count)
+        liveLastOcrText = lines.map { $0.text }
         var frameSigs: [String] = []
         var grew = false
         for l in lines {
@@ -680,6 +983,7 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
         }
         let strongCount = collected.filter { $0.sig.count >= 6 }.count
         if strongCount > 0 && noGrowStreak >= 2 {
+            liveEndNote = "稳定成功"
             succeed(with: collected.map { $0.text })
             return
         }
@@ -701,6 +1005,7 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
         autoShotDone = true
         cancelAutoShot()
         busy = true
+        shotStartAt = CACurrentMediaTime()
         setTip("正在拍照…")
         let settings = AVCapturePhotoSettings()
         photoOutput.capturePhoto(with: settings, delegate: self)
@@ -928,6 +1233,7 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
         done = true
         cancelAutoShot()
         cancelLiveTimer()
+        recordLiveDiag(status: "已关闭取消", lines: [])
         stopLiveScanner()
         stopSessionIfNeeded()
         dismiss(animated: true) {
@@ -1073,14 +1379,30 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
         busy = false
         guard !done else { return }
-        guard error == nil,
-              let data = photo.fileDataRepresentation(),
-              let image = UIImage(data: data),
-              let cg = image.cgImage else {
+        if let err = error {
+            recordGrabDiag(imageData: nil, imageSize: nil, ok: false, status: "拍照失败",
+                           lines: [], ocrText: [err.localizedDescription], shotAt: shotStartAt,
+                           t0: 0, rotationDeg: 0, path: "拍照失败")
             setTip("拍照失败，再点一次「抓一帧」")
             return
         }
-        recognizePhoto(cg, orientation: cgOrientation(image.imageOrientation))
+        guard let data = photo.fileDataRepresentation() else {
+            recordGrabDiag(imageData: nil, imageSize: nil, ok: false, status: "拍照失败",
+                           lines: [], ocrText: ["fileDataRepresentation 为空"], shotAt: shotStartAt,
+                           t0: 0, rotationDeg: 0, path: "拍照失败")
+            setTip("拍照失败，再点一次「抓一帧」")
+            return
+        }
+        guard let image = UIImage(data: data), let cg = image.cgImage else {
+            recordGrabDiag(imageData: data, imageSize: nil, ok: false, status: "图片解码失败",
+                           lines: [], ocrText: ["UIImage 解码失败"], shotAt: shotStartAt,
+                           t0: 0, rotationDeg: 0, path: "图片解码失败")
+            setTip("拍照失败，再点一次「抓一帧」")
+            return
+        }
+        recognizePhoto(cg, orientation: cgOrientation(image.imageOrientation),
+                       photoData: data, pixelSize: CGSize(width: cg.width, height: cg.height),
+                       shotAt: shotStartAt)
     }
 
     private func cgOrientation(_ o: UIImage.Orientation) -> CGImagePropertyOrientation {
@@ -1103,7 +1425,8 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
     /// ③ 找不到票边 → 开「多角度兜底」则小图五角度投票定角度再旋转，否则原样识别
     /// 任一主路径没读到完整号码，都退回原图整张再判一次（兜底）。
     /// 先把 EXIF 方向烘进像素（oriented），之后全在“眼睛看到”的坐标系里，只有一套数字。
-    private func recognizePhoto(_ cgImage: CGImage, orientation: CGImagePropertyOrientation) {
+    private func recognizePhoto(_ cgImage: CGImage, orientation: CGImagePropertyOrientation,
+                                photoData: Data, pixelSize: CGSize, shotAt: CFTimeInterval) {
         busy = true
         setTip("正在识别…")
         let roi = roiRect
@@ -1127,6 +1450,8 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
             var photo = base
             var box = roi
             var pathNote = "没找到票边，按普通模式识别"
+            var rotationDeg: CGFloat = 0
+            var lastOcrText: [String] = []
 
             let found = self.detectTicketQuad(base, docSeg: docSegOn)
             if let q = found {
@@ -1139,8 +1464,11 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
                         perspNote = "透视跳过（\(gate)）"
                     } else if let pc = self.perspectiveCorrect(base, quad: q.quad, scale: scaleUpOn ? 1.5 : 1.0) {
                         let lines = self.mergeVisualLines(self.runOCR(pc, roi: nil, roiOnly: false, small: smallOn))
+                        lastOcrText = lines.map { $0.text }
                         if self.hasStrongLine(lines) {
-                            self.finishPhoto(lines, pathNote: prefix + "透视 \(self.fmtDeg(ang))°", t0: t0, showDiag: showDiag)
+                            self.finishPhoto(lines, pathNote: prefix + "透视 \(self.fmtDeg(ang))°", t0: t0,
+                                             showDiag: showDiag, rotationDeg: 0, ocrText: lastOcrText,
+                                             photoData: photoData, pixelSize: pixelSize, shotAt: shotAt)
                             return
                         }
                         perspNote = "透视未成，回退"
@@ -1149,6 +1477,7 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
                 // 老路：有票边，超 3° 就按角度旋转（跟 pkg15 之前完全一致）
                 if abs(ang) > 0.052 {
                     photo = self.rotateCI(base, by: -ang)
+                    rotationDeg = ang * 180 / CGFloat.pi
                     if let r = roi {
                         box = self.rotatedROI(r, orig: origSize, angle: -ang, new: photo.extent.size)
                     }
@@ -1159,6 +1488,7 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
                 if !perspNote.isEmpty { pathNote += " · " + perspNote }
             } else if multiOn, let ang = self.multiAngleTilt(base) {
                 photo = self.rotateCI(base, by: -ang)
+                rotationDeg = ang * 180 / CGFloat.pi
                 if let r = roi {
                     box = self.rotatedROI(r, orig: origSize, angle: -ang, new: photo.extent.size)
                 }
@@ -1169,14 +1499,20 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
             if roiOnlyOn, let b = box {
                 // 只识别框内：Vision 的 regionOfInterest 直接在框区域跑，结果坐标相对框，不需要再过滤
                 let lines = self.mergeVisualLines(self.runOCR(photo, roi: b, roiOnly: true, small: smallOn))
+                lastOcrText = lines.map { $0.text }
                 if self.hasStrongLine(lines) {
-                    self.finishPhoto(lines, pathNote: pathNote, t0: t0, showDiag: showDiag)
+                    self.finishPhoto(lines, pathNote: pathNote, t0: t0, showDiag: showDiag,
+                                     rotationDeg: rotationDeg, ocrText: lastOcrText,
+                                     photoData: photoData, pixelSize: pixelSize, shotAt: shotAt)
                     return
                 }
                 // 兜底：框内没读到就退整张
                 let whole = self.mergeVisualLines(self.runOCR(photo, roi: nil, roiOnly: false, small: smallOn))
+                lastOcrText = whole.map { $0.text }
                 if self.hasStrongLine(whole) {
-                    self.finishPhoto(whole, pathNote: pathNote + "·兜底整张", t0: t0, showDiag: showDiag)
+                    self.finishPhoto(whole, pathNote: pathNote + "·兜底整张", t0: t0, showDiag: showDiag,
+                                     rotationDeg: rotationDeg, ocrText: lastOcrText,
+                                     photoData: photoData, pixelSize: pixelSize, shotAt: shotAt)
                     return
                 }
             } else {
@@ -1186,31 +1522,44 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
                         b.contains(CGPoint(x: $0.boundingBox.midX, y: $0.boundingBox.midY))
                     }
                     let lines = self.mergeVisualLines(inside)
+                    lastOcrText = lines.map { $0.text }
                     if self.hasStrongLine(lines) {
-                        self.finishPhoto(lines, pathNote: pathNote, t0: t0, showDiag: showDiag)
+                        self.finishPhoto(lines, pathNote: pathNote, t0: t0, showDiag: showDiag,
+                                         rotationDeg: rotationDeg, ocrText: lastOcrText,
+                                         photoData: photoData, pixelSize: pixelSize, shotAt: shotAt)
                         return
                     }
                     // 兜底：框内没读到完整号码，退整张再判一次
                     if inside.count != obs.count {
                         let whole = self.mergeVisualLines(obs)
+                        lastOcrText = whole.map { $0.text }
                         if self.hasStrongLine(whole) {
-                            self.finishPhoto(whole, pathNote: pathNote + "·兜底整张", t0: t0, showDiag: showDiag)
+                            self.finishPhoto(whole, pathNote: pathNote + "·兜底整张", t0: t0, showDiag: showDiag,
+                                             rotationDeg: rotationDeg, ocrText: lastOcrText,
+                                             photoData: photoData, pixelSize: pixelSize, shotAt: shotAt)
                             return
                         }
                     }
                 } else {
                     let lines = self.mergeVisualLines(obs)
+                    lastOcrText = lines.map { $0.text }
                     if self.hasStrongLine(lines) {
-                        self.finishPhoto(lines, pathNote: pathNote, t0: t0, showDiag: showDiag)
+                        self.finishPhoto(lines, pathNote: pathNote, t0: t0, showDiag: showDiag,
+                                         rotationDeg: rotationDeg, ocrText: lastOcrText,
+                                         photoData: photoData, pixelSize: pixelSize, shotAt: shotAt)
                         return
                     }
                 }
             }
 
             let elapsed = CACurrentMediaTime() - t0
+            let ocrForDiag = lastOcrText
             DispatchQueue.main.async {
                 self.busy = false
                 guard !self.done else { return }
+                self.recordGrabDiag(imageData: photoData, imageSize: pixelSize, ok: false,
+                                    status: "没读到完整号码", lines: [], ocrText: ocrForDiag,
+                                    shotAt: shotAt, t0: t0, rotationDeg: rotationDeg, path: pathNote)
                 if showDiag {
                     self.setTip(String(format: "没读到完整号码，再点「抓一帧」\n%@ · %.2fs", pathNote, elapsed))
                 } else {
@@ -1221,12 +1570,19 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
     }
 
     /// 后台收工：算耗时、拼诊断，回主线程走 succeed
-    private func finishPhoto(_ lines: [String], pathNote: String, t0: CFTimeInterval, showDiag: Bool) {
+    private func finishPhoto(_ lines: [String], pathNote: String, t0: CFTimeInterval, showDiag: Bool,
+                             rotationDeg: CGFloat, ocrText: [String], photoData: Data,
+                             pixelSize: CGSize, shotAt: CFTimeInterval) {
         let elapsed = CACurrentMediaTime() - t0
+        let hasBet = Self.hasBetLine(lines)
         let diag: String? = showDiag ? String(format: "%@ · %.2fs · %d 行", pathNote, elapsed, lines.count) : nil
         DispatchQueue.main.async {
             self.busy = false
             guard !self.done else { return }
+            self.recordGrabDiag(imageData: photoData, imageSize: pixelSize,
+                                ok: hasBet, status: hasBet ? "成功" : "没识别到号码",
+                                lines: lines, ocrText: ocrText, shotAt: shotAt, t0: t0,
+                                rotationDeg: rotationDeg, path: pathNote)
             self.succeed(with: lines, diag: diag)
         }
     }
@@ -1437,6 +1793,9 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
         guard !done else { return }
         done = true
         cancelAutoShot()
+        if liveMode {
+            recordLiveDiag(status: liveEndNote.isEmpty ? "稳定成功" : liveEndNote, lines: lines)
+        }
         stopLiveScanner()
         let hasBet = Self.hasBetLine(lines)
         if hasBet { markSuccess() }
@@ -1468,6 +1827,9 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
         if done { return }
         done = true
         cancelAutoShot()
+        if liveMode {
+            recordLiveDiag(status: liveEndNote.isEmpty ? "超时无结果" : liveEndNote, lines: [])
+        }
         stopLiveScanner()
         stopSessionIfNeeded()
         let payload = lines ?? []
@@ -1480,6 +1842,8 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
         if !done {
             done = true
             cancelAutoShot()
+            cancelLiveTimer()
+            recordLiveDiag(status: "已关闭取消", lines: [])
             stopLiveScanner()
             stopSessionIfNeeded()
         }
@@ -1490,28 +1854,538 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
 @available(iOS 16.0, *)
 extension LuckyScanViewController: DataScannerViewControllerDelegate {
     func dataScanner(_ dataScanner: DataScannerViewController, didAdd addedItems: [RecognizedItem], allItems: [RecognizedItem]) {
-        guard liveMode, !done else { return }
+        guard liveMode, liveActive, !done else { return }
         consumeLiveLines(liveScannerLines(allItems))
     }
 
     func dataScanner(_ dataScanner: DataScannerViewController, didUpdate updatedItems: [RecognizedItem], allItems: [RecognizedItem]) {
-        guard liveMode, !done else { return }
+        guard liveMode, liveActive, !done else { return }
         consumeLiveLines(liveScannerLines(allItems))
     }
 
     func dataScanner(_ dataScanner: DataScannerViewController, didRemove removedItems: [RecognizedItem], allItems: [RecognizedItem]) {
-        guard liveMode, !done else { return }
+        guard liveMode, liveActive, !done else { return }
         consumeLiveLines(liveScannerLines(allItems))
     }
 
     func dataScanner(_ dataScanner: DataScannerViewController, becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable) {
         DispatchQueue.main.async {
-            guard self.liveMode, !self.done else { return }
+            guard self.liveMode, self.liveActive, !self.done else { return }
+            self.cancelLiveTimer()
+            self.recordLiveDiag(status: "实时不可用", lines: [])
             self.stopLiveScanner()
             self.liveMode = false
             UserDefaults.standard.set(false, forKey: Self.liveModeKey)
             self.applyModeUI()
             self.resumePhotoSession(tipAfter: "实时识别不可用，已切回抓帧")
         }
+    }
+}
+
+// MARK: - 诊断记录界面
+
+private final class ScanDiagCell: UITableViewCell {
+    private let thumb = UIImageView()
+    private let liveThumb = UILabel()
+    private let statusLabel = UILabel()
+    private let timeLabel = UILabel()
+    private let metricLabel = UILabel()
+    private let textLabel = UILabel()
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        backgroundColor = .clear
+        contentView.backgroundColor = UIColor(red: 0.086, green: 0.106, blue: 0.125, alpha: 1)
+        contentView.layer.cornerRadius = 15
+        contentView.layer.borderWidth = 1
+        contentView.layer.borderColor = UIColor(white: 1, alpha: 0.08).cgColor
+        selectionStyle = .none
+
+        thumb.contentMode = .scaleAspectFill
+        thumb.clipsToBounds = true
+        thumb.layer.cornerRadius = 8
+        thumb.backgroundColor = UIColor(white: 0.9, alpha: 1)
+        contentView.addSubview(thumb)
+
+        liveThumb.numberOfLines = 2
+        liveThumb.textAlignment = .center
+        liveThumb.text = "T\n纯文本"
+        liveThumb.textColor = UIColor(red: 0.24, green: 0.86, blue: 0.62, alpha: 1)
+        liveThumb.font = .systemFont(ofSize: 10, weight: .semibold)
+        liveThumb.backgroundColor = UIColor(red: 0.18, green: 0.66, blue: 0.58, alpha: 0.16)
+        liveThumb.layer.cornerRadius = 8
+        liveThumb.layer.borderWidth = 1
+        liveThumb.layer.borderColor = UIColor(red: 0.18, green: 0.66, blue: 0.58, alpha: 0.4).cgColor
+        liveThumb.clipsToBounds = true
+        contentView.addSubview(liveThumb)
+
+        statusLabel.font = .systemFont(ofSize: 10.5, weight: .semibold)
+        contentView.addSubview(statusLabel)
+
+        timeLabel.font = .systemFont(ofSize: 10)
+        timeLabel.textColor = UIColor(white: 1, alpha: 0.42)
+        timeLabel.textAlignment = .right
+        contentView.addSubview(timeLabel)
+
+        metricLabel.font = .systemFont(ofSize: 10)
+        metricLabel.textColor = UIColor(white: 1, alpha: 0.68)
+        contentView.addSubview(metricLabel)
+
+        textLabel.font = .monospacedSystemFont(ofSize: 10.5, weight: .regular)
+        textLabel.textColor = UIColor(white: 1, alpha: 0.64)
+        textLabel.numberOfLines = 2
+        textLabel.lineBreakMode = .byTruncatingTail
+        contentView.addSubview(textLabel)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func configure(_ r: ScanDiagRecord) {
+        if r.mode == "grab", let url = ScanDiagStore.shared.imageURL(for: r),
+           let img = diagLoadThumbnail(url, maxPixel: 160) {
+            thumb.image = img
+            thumb.isHidden = false
+            liveThumb.isHidden = true
+        } else {
+            thumb.isHidden = true
+            liveThumb.isHidden = r.mode == "grab"
+        }
+        let modeText = r.mode == "grab" ? "抓帧" : "实时"
+        statusLabel.text = "\(r.status) · \(modeText)"
+        if r.ok {
+            statusLabel.textColor = UIColor(red: 0.24, green: 0.86, blue: 0.62, alpha: 1)
+        } else if r.status.contains("超时") {
+            statusLabel.textColor = UIColor(red: 0.95, green: 0.72, blue: 0.29, alpha: 1)
+        } else {
+            statusLabel.textColor = UIColor(red: 1.0, green: 0.42, blue: 0.42, alpha: 1)
+        }
+        timeLabel.text = String(r.time.suffix(8))
+        let sign = r.rotationDeg > 0 ? "+" : ""
+        metricLabel.text = String(format: "耗时 %.2fs · 旋转 %@%.1f° · hasBetLine %@",
+                                  Double(r.durationMs) / 1000.0, sign, r.rotationDeg,
+                                  r.hasBetLine ? "true" : "false")
+        let sample = r.lines.first ?? r.ocrText.last ?? "（无识别文本）"
+        textLabel.text = r.lines.isEmpty ? "OCR: \(sample)" : sample
+        textLabel.textColor = r.lines.isEmpty ? UIColor(white: 1, alpha: 0.48) : UIColor(white: 1, alpha: 0.68)
+        textLabel.font = r.lines.isEmpty ? .systemFont(ofSize: 10.5) : .monospacedSystemFont(ofSize: 10.5, weight: .regular)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let w = contentView.bounds.width
+        thumb.frame = CGRect(x: 11, y: 10, width: 58, height: 78)
+        liveThumb.frame = thumb.frame
+        let x: CGFloat = 80
+        let right: CGFloat = 12
+        let textW = max(10, w - x - right)
+        timeLabel.frame = CGRect(x: w - right - 62, y: 10, width: 62, height: 14)
+        statusLabel.frame = CGRect(x: x, y: 10, width: max(10, textW - 66), height: 14)
+        metricLabel.frame = CGRect(x: x, y: 27, width: textW, height: 14)
+        textLabel.frame = CGRect(x: x, y: 44, width: textW, height: 32)
+        thumb.layer.cornerRadius = 8
+        liveThumb.layer.cornerRadius = 8
+    }
+}
+
+private final class ScanDiagListViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
+    var onClose: (() -> Void)?
+    private var records: [ScanDiagRecord] = []
+    private var filtered: [ScanDiagRecord] = []
+    private var filterIndex = 0
+    private let summaryLabel = UILabel()
+    private let segment = UISegmentedControl(items: ["全部", "抓帧", "实时"])
+    private let table = UITableView(frame: .zero, style: .plain)
+    private let emptyLabel = UILabel()
+    private let exportBtn = UIButton(type: .system)
+    private let greenTint = UIColor(red: 0.24, green: 0.86, blue: 0.62, alpha: 1)
+    private let tealTint = UIColor(red: 0.18, green: 0.66, blue: 0.58, alpha: 1)
+    private let pageBg = UIColor(red: 0.063, green: 0.078, blue: 0.094, alpha: 1)
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        overrideUserInterfaceStyle = .dark
+        view.backgroundColor = pageBg
+        title = "诊断记录"
+        navigationController?.navigationBar.tintColor = greenTint
+        let appearance = UINavigationBarAppearance()
+        appearance.configureWithOpaqueBackground()
+        appearance.backgroundColor = pageBg
+        appearance.shadowColor = UIColor(white: 1, alpha: 0.1)
+        appearance.titleTextAttributes = [.foregroundColor: UIColor.white]
+        navigationController?.navigationBar.standardAppearance = appearance
+        navigationController?.navigationBar.scrollEdgeAppearance = appearance
+        navigationItem.leftBarButtonItem = UIBarButtonItem(title: "‹ 返回", style: .plain, target: self, action: #selector(closeTapped))
+        let clearItem = UIBarButtonItem(title: "清空", style: .plain, target: self, action: #selector(clearTapped))
+        clearItem.tintColor = UIColor(red: 1.0, green: 0.42, blue: 0.42, alpha: 1)
+        navigationItem.rightBarButtonItem = clearItem
+
+        summaryLabel.textColor = UIColor(white: 1, alpha: 0.55)
+        summaryLabel.font = .systemFont(ofSize: 11.5)
+        summaryLabel.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(summaryLabel)
+
+        segment.selectedSegmentIndex = 0
+        segment.selectedSegmentTintColor = tealTint
+        segment.addTarget(self, action: #selector(filterChanged), for: .valueChanged)
+        segment.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(segment)
+
+        table.backgroundColor = .clear
+        table.separatorStyle = .none
+        table.rowHeight = 98
+        table.dataSource = self
+        table.delegate = self
+        table.register(ScanDiagCell.self, forCellReuseIdentifier: "diagCell")
+        table.contentInset = UIEdgeInsets(top: 4, left: 0, bottom: 84, right: 0)
+        table.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(table)
+
+        emptyLabel.text = "暂无诊断记录\n扫描抓帧或实时识别后会出现在这里"
+        emptyLabel.textColor = UIColor(white: 1, alpha: 0.45)
+        emptyLabel.font = .systemFont(ofSize: 12.5)
+        emptyLabel.numberOfLines = 0
+        emptyLabel.textAlignment = .center
+        table.backgroundView = emptyLabel
+
+        exportBtn.setTitle("导出全部（index.json + 原图）", for: .normal)
+        exportBtn.setTitleColor(greenTint, for: .normal)
+        exportBtn.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
+        exportBtn.backgroundColor = tealTint.withAlphaComponent(0.16)
+        exportBtn.layer.cornerRadius = 12
+        exportBtn.layer.borderWidth = 1
+        exportBtn.layer.borderColor = tealTint.withAlphaComponent(0.55).cgColor
+        exportBtn.addTarget(self, action: #selector(exportTapped), for: .touchUpInside)
+        exportBtn.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(exportBtn)
+
+        NSLayoutConstraint.activate([
+            summaryLabel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 10),
+            summaryLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            summaryLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            segment.topAnchor.constraint(equalTo: summaryLabel.bottomAnchor, constant: 8),
+            segment.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            segment.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            segment.heightAnchor.constraint(equalToConstant: 32),
+            table.topAnchor.constraint(equalTo: segment.bottomAnchor, constant: 8),
+            table.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            table.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            table.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            exportBtn.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            exportBtn.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            exportBtn.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -10),
+            exportBtn.heightAnchor.constraint(equalToConstant: 42)
+        ])
+        reloadData()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        reloadData()
+    }
+
+    private func reloadData() {
+        records = ScanDiagStore.shared.all()
+        switch filterIndex {
+        case 1: filtered = records.filter { $0.mode == "grab" }
+        case 2: filtered = records.filter { $0.mode == "live" }
+        default: filtered = records
+        }
+        let g = records.filter { $0.mode == "grab" }.count
+        let l = records.filter { $0.mode == "live" }.count
+        summaryLabel.text = "共 \(records.count) 条 · 抓帧 \(g) · 实时 \(l) · 不自动清理"
+        navigationItem.rightBarButtonItem?.isEnabled = !records.isEmpty
+        exportBtn.isEnabled = !records.isEmpty
+        exportBtn.alpha = records.isEmpty ? 0.45 : 1
+        table.reloadData()
+    }
+
+    @objc private func filterChanged() {
+        filterIndex = segment.selectedSegmentIndex
+        reloadData()
+    }
+
+    @objc private func closeTapped() {
+        onClose?()
+    }
+
+    @objc private func clearTapped() {
+        guard !records.isEmpty else { return }
+        let ac = UIAlertController(title: "清空全部诊断记录？",
+                                   message: "所有抓帧原图和文本记录都会被删除，无法恢复。不会影响号码记录和识别参数。",
+                                   preferredStyle: .alert)
+        ac.addAction(UIAlertAction(title: "取消", style: .cancel, handler: nil))
+        ac.addAction(UIAlertAction(title: "清空全部", style: .destructive, handler: { [weak self] _ in
+            ScanDiagStore.shared.clear()
+            self?.reloadData()
+        }))
+        present(ac, animated: true)
+    }
+
+    @objc private func exportTapped() {
+        let urls = ScanDiagStore.shared.exportURLs()
+        guard !urls.isEmpty else { return }
+        let vc = UIActivityViewController(activityItems: urls, applicationActivities: nil)
+        vc.popoverPresentationController?.sourceView = exportBtn
+        vc.popoverPresentationController?.sourceRect = exportBtn.bounds
+        present(vc, animated: true)
+    }
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        filtered.count
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "diagCell", for: indexPath) as! ScanDiagCell
+        cell.configure(filtered[indexPath.row])
+        return cell
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        let vc = ScanDiagDetailViewController(record: filtered[indexPath.row])
+        navigationController?.pushViewController(vc, animated: true)
+    }
+
+    func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
+        98
+    }
+}
+
+private final class ScanDiagDetailViewController: UIViewController {
+    private let record: ScanDiagRecord
+    private let greenTint = UIColor(red: 0.24, green: 0.86, blue: 0.62, alpha: 1)
+    private let tealTint = UIColor(red: 0.18, green: 0.66, blue: 0.58, alpha: 1)
+    private let pageBg = UIColor(red: 0.063, green: 0.078, blue: 0.094, alpha: 1)
+    private var shareButton: UIButton?
+
+    init(record: ScanDiagRecord) {
+        self.record = record
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        overrideUserInterfaceStyle = .dark
+        view.backgroundColor = pageBg
+        title = "记录详情"
+        navigationController?.navigationBar.tintColor = greenTint
+        let del = UIBarButtonItem(title: "删除", style: .plain, target: self, action: #selector(deleteTapped))
+        del.tintColor = UIColor(red: 1.0, green: 0.42, blue: 0.42, alpha: 1)
+        navigationItem.rightBarButtonItem = del
+
+        let scroll = UIScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.alwaysBounceVertical = true
+        view.addSubview(scroll)
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.spacing = 10
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(stack)
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 12),
+            stack.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -14),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -24)
+        ])
+
+        let isGrab = record.mode == "grab"
+        let imageURL = ScanDiagStore.shared.imageURL(for: record)
+
+        let header = UIView()
+        header.backgroundColor = UIColor(red: 0.09, green: 0.112, blue: 0.133, alpha: 1)
+        header.layer.cornerRadius = 14
+        header.layer.borderWidth = 1
+        header.layer.borderColor = UIColor(white: 1, alpha: 0.08).cgColor
+        let hStack = UIStackView()
+        hStack.axis = .vertical
+        hStack.spacing = 4
+        hStack.translatesAutoresizingMaskIntoConstraints = false
+        header.addSubview(hStack)
+        NSLayoutConstraint.activate([
+            hStack.topAnchor.constraint(equalTo: header.topAnchor, constant: 12),
+            hStack.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 12),
+            hStack.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -12),
+            hStack.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -12)
+        ])
+        let statusLbl = UILabel()
+        statusLbl.text = "\(record.status) · \(isGrab ? "抓帧" : "实时")"
+        statusLbl.font = .systemFont(ofSize: 15, weight: .semibold)
+        if record.ok {
+            statusLbl.textColor = greenTint
+        } else if record.status.contains("超时") {
+            statusLbl.textColor = UIColor(red: 0.95, green: 0.72, blue: 0.29, alpha: 1)
+        } else {
+            statusLbl.textColor = UIColor(red: 1.0, green: 0.42, blue: 0.42, alpha: 1)
+        }
+        let timeLbl = UILabel()
+        timeLbl.text = record.time + (isGrab ? " · 成功与失败均保留原图与字段" : " · 实时不存图片，仅文本记录")
+        timeLbl.font = .systemFont(ofSize: 11)
+        timeLbl.textColor = UIColor(white: 1, alpha: 0.48)
+        timeLbl.numberOfLines = 0
+        hStack.addArrangedSubview(statusLbl)
+        hStack.addArrangedSubview(timeLbl)
+        stack.addArrangedSubview(header)
+
+        if isGrab {
+            if let u = imageURL, let img = diagLoadThumbnail(u, maxPixel: 1400) {
+                let iv = UIImageView(image: img)
+                iv.contentMode = .scaleAspectFit
+                iv.backgroundColor = UIColor(white: 0.1, alpha: 1)
+                iv.layer.cornerRadius = 14
+                iv.clipsToBounds = true
+                iv.heightAnchor.constraint(equalToConstant: 230).isActive = true
+                stack.addArrangedSubview(iv)
+                let cap = UILabel()
+                let w = record.imageW ?? Int(img.size.width * img.scale)
+                let h = record.imageH ?? Int(img.size.height * img.scale)
+                cap.text = "原图 \(w)×\(h) · \(record.imageFile ?? "")"
+                cap.font = .systemFont(ofSize: 10.5)
+                cap.textColor = UIColor(white: 1, alpha: 0.45)
+                cap.textAlignment = .center
+                stack.addArrangedSubview(cap)
+            } else {
+                let cap = UILabel()
+                cap.text = "此条没有原图（拍照失败或图片丢失）"
+                cap.font = .systemFont(ofSize: 11.5)
+                cap.textColor = UIColor(white: 1, alpha: 0.5)
+                cap.textAlignment = .center
+                cap.backgroundColor = UIColor(white: 0.1, alpha: 1)
+                cap.layer.cornerRadius = 12
+                cap.clipsToBounds = true
+                cap.heightAnchor.constraint(equalToConstant: 60).isActive = true
+                stack.addArrangedSubview(cap)
+            }
+        }
+
+        var info: [String] = []
+        if isGrab {
+            let sec = Double(record.durationMs) / 1000.0
+            let recSec = record.recognizeMs.map { String(format: "%.2f s", Double($0) / 1000.0) } ?? "—"
+            let sign = record.rotationDeg > 0 ? "+" : ""
+            info.append(String(format: "总耗时（快门→结果）：%.2f s", sec))
+            info.append("识别耗时：\(recSec)")
+            info.append(String(format: "旋转角度：%@%.1f°", sign, record.rotationDeg))
+            info.append("hasBetLine：\(record.hasBetLine ? "true" : "false")")
+        } else {
+            info.append(String(format: "耗时（开始扫描→结束）：%.2f s", Double(record.durationMs) / 1000.0))
+            info.append("结束方式：\(record.endedBy ?? record.status)")
+            info.append("回调次数 / 最大行数：\(record.callbacks ?? 0) 次 / \(record.maxLines ?? 0) 行")
+            info.append("旋转角度：0°（不适用）")
+            info.append("hasBetLine：\(record.hasBetLine ? "true" : "false")")
+        }
+        stack.addArrangedSubview(makeCard(title: "识别数据", body: info.joined(separator: "\n"), mono: false))
+        stack.addArrangedSubview(makeCard(title: "最终号码行 lines（\(record.lines.count) 行）",
+                                          body: record.lines.isEmpty ? "（空）" : record.lines.joined(separator: "\n"),
+                                          mono: true))
+        stack.addArrangedSubview(makeCard(title: isGrab ? "OCR 原始文本（最后一次识别）" : "OCR 原始文本（最后一次系统返回）",
+                                          body: record.ocrText.isEmpty ? "（无）" : record.ocrText.joined(separator: "\n"),
+                                          mono: true))
+        if let collected = record.collected {
+            stack.addArrangedSubview(makeCard(title: "累积到的行（含不完整片段，\(collected.count) 条）",
+                                              body: collected.isEmpty ? "（空）" : collected.joined(separator: "\n"),
+                                              mono: true))
+        }
+        if isGrab, let path = record.path, !path.isEmpty {
+            stack.addArrangedSubview(makeCard(title: "识别路径 path", body: path, mono: false))
+        }
+
+        let btns = UIStackView()
+        btns.axis = .horizontal
+        btns.spacing = 8
+        btns.distribution = .fillEqually
+        if isGrab, imageURL != nil {
+            let b = makeActionButton("分享原图", color: greenTint, bg: tealTint.withAlphaComponent(0.16))
+            b.addTarget(self, action: #selector(shareTapped(_:)), for: .touchUpInside)
+            shareButton = b
+            btns.addArrangedSubview(b)
+        }
+        let copyBtn = makeActionButton("复制文本", color: greenTint, bg: tealTint.withAlphaComponent(0.16))
+        copyBtn.addTarget(self, action: #selector(copyTapped), for: .touchUpInside)
+        btns.addArrangedSubview(copyBtn)
+        let delBtn = makeActionButton("删除", color: UIColor(red: 1.0, green: 0.42, blue: 0.42, alpha: 1),
+                                      bg: UIColor(red: 1.0, green: 0.42, blue: 0.42, alpha: 0.1))
+        delBtn.addTarget(self, action: #selector(deleteTapped), for: .touchUpInside)
+        btns.addArrangedSubview(delBtn)
+        stack.addArrangedSubview(btns)
+    }
+
+    private func makeCard(title: String, body: String, mono: Bool) -> UIView {
+        let card = UIView()
+        card.backgroundColor = UIColor(red: 0.09, green: 0.112, blue: 0.133, alpha: 1)
+        card.layer.cornerRadius = 14
+        card.layer.borderWidth = 1
+        card.layer.borderColor = UIColor(white: 1, alpha: 0.08).cgColor
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.spacing = 7
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 11),
+            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
+            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -11)
+        ])
+        let t = UILabel()
+        t.text = title
+        t.font = .systemFont(ofSize: 10.5)
+        t.textColor = UIColor(white: 1, alpha: 0.48)
+        let b = UILabel()
+        b.text = body
+        b.numberOfLines = 0
+        b.lineBreakMode = .byCharWrapping
+        b.font = mono ? .monospacedSystemFont(ofSize: 11, weight: .regular) : .systemFont(ofSize: 12)
+        b.textColor = UIColor(white: 1, alpha: 0.8)
+        stack.addArrangedSubview(t)
+        stack.addArrangedSubview(b)
+        return card
+    }
+
+    private func makeActionButton(_ title: String, color: UIColor, bg: UIColor) -> UIButton {
+        let b = UIButton(type: .system)
+        b.setTitle(title, for: .normal)
+        b.setTitleColor(color, for: .normal)
+        b.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        b.backgroundColor = bg
+        b.layer.cornerRadius = 11
+        b.layer.borderWidth = 1
+        b.layer.borderColor = color.withAlphaComponent(0.35).cgColor
+        b.heightAnchor.constraint(equalToConstant: 40).isActive = true
+        return b
+    }
+
+    @objc private func shareTapped(_ sender: UIButton) {
+        guard let url = ScanDiagStore.shared.imageURL(for: record) else { return }
+        let vc = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        vc.popoverPresentationController?.sourceView = sender
+        vc.popoverPresentationController?.sourceRect = sender.bounds
+        present(vc, animated: true)
+    }
+
+    @objc private func copyTapped() {
+        UIPasteboard.general.string = diagReadableText(record)
+        let hud = UILabel(frame: CGRect(x: 0, y: 0, width: 150, height: 34))
+        hud.center = CGPoint(x: view.bounds.midX, y: view.bounds.height - 140)
+        hud.text = "已复制诊断文本"
+        hud.textAlignment = .center
+        hud.textColor = .white
+        hud.font = .systemFont(ofSize: 12)
+        hud.backgroundColor = UIColor(white: 0.12, alpha: 0.95)
+        hud.layer.cornerRadius = 10
+        hud.clipsToBounds = true
+        view.addSubview(hud)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { hud.removeFromSuperview() }
+    }
+
+    @objc private func deleteTapped() {
+        ScanDiagStore.shared.delete(id: record.id)
+        navigationController?.popViewController(animated: true)
     }
 }
