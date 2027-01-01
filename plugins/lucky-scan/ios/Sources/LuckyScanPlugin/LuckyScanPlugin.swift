@@ -1121,11 +1121,6 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
         return false
     }
 
-    /// 抓帧是否算读到号码：单行 ≥6 位，或任意一行有 ≥3 个短数字段（Vision 把一注拆成两段时也能交给网页解析）
-    private func photoLinesOK(_ lines: [String]) -> Bool {
-        hasStrongLine(lines) || Self.hasBetLine(lines)
-    }
-
     // MARK: - 抓帧（照片）路径
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
@@ -1185,7 +1180,6 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
             var photo = base
             var box = roi
             var pathNote = "没找到票边，按普通模式识别"
-            var triedRotate = false
 
             let found = self.detectTicketQuad(base, docSeg: docSegOn)
             if let q = found {
@@ -1198,7 +1192,7 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
                         perspNote = "透视跳过（\(gate)）"
                     } else if let pc = self.perspectiveCorrect(base, quad: q.quad, scale: scaleUpOn ? 1.5 : 1.0) {
                         let lines = self.mergeVisualLines(self.runOCR(pc, roi: nil, roiOnly: false, small: smallOn))
-                        if self.photoLinesOK(lines) {
+                        if self.hasStrongLine(lines) {
                             self.finishPhoto(lines, pathNote: prefix + "透视 \(self.fmtDeg(ang))°", t0: t0, showDiag: showDiag)
                             return
                         }
@@ -1208,7 +1202,6 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
                 // 老路：有票边，超 3° 就按角度旋转（跟 pkg15 之前完全一致）
                 if abs(ang) > 0.052 {
                     photo = self.rotateCI(base, by: -ang)
-                    triedRotate = true
                     if let r = roi {
                         box = self.rotatedROI(r, orig: origSize, angle: -ang, new: photo.extent.size)
                     }
@@ -1219,7 +1212,6 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
                 if !perspNote.isEmpty { pathNote += " · " + perspNote }
             } else if multiOn, let ang = self.multiAngleTilt(base) {
                 photo = self.rotateCI(base, by: -ang)
-                triedRotate = true
                 if let r = roi {
                     box = self.rotatedROI(r, orig: origSize, angle: -ang, new: photo.extent.size)
                 }
@@ -1230,13 +1222,13 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
             if roiOnlyOn, let b = box {
                 // 只识别框内：Vision 的 regionOfInterest 直接在框区域跑，结果坐标相对框，不需要再过滤
                 let lines = self.mergeVisualLines(self.runOCR(photo, roi: b, roiOnly: true, small: smallOn))
-                if self.photoLinesOK(lines) {
+                if self.hasStrongLine(lines) {
                     self.finishPhoto(lines, pathNote: pathNote, t0: t0, showDiag: showDiag)
                     return
                 }
                 // 兜底：框内没读到就退整张
                 let whole = self.mergeVisualLines(self.runOCR(photo, roi: nil, roiOnly: false, small: smallOn))
-                if self.photoLinesOK(whole) {
+                if self.hasStrongLine(whole) {
                     self.finishPhoto(whole, pathNote: pathNote + "·兜底整张", t0: t0, showDiag: showDiag)
                     return
                 }
@@ -1247,45 +1239,24 @@ final class LuckyScanViewController: UIViewController, AVCaptureVideoDataOutputS
                         b.contains(CGPoint(x: $0.boundingBox.midX, y: $0.boundingBox.midY))
                     }
                     let lines = self.mergeVisualLines(inside)
-                    if self.photoLinesOK(lines) {
+                    if self.hasStrongLine(lines) {
                         self.finishPhoto(lines, pathNote: pathNote, t0: t0, showDiag: showDiag)
                         return
                     }
                     // 兜底：框内没读到完整号码，退整张再判一次
                     if inside.count != obs.count {
                         let whole = self.mergeVisualLines(obs)
-                        if self.photoLinesOK(whole) {
+                        if self.hasStrongLine(whole) {
                             self.finishPhoto(whole, pathNote: pathNote + "·兜底整张", t0: t0, showDiag: showDiag)
                             return
                         }
                     }
                 } else {
                     let lines = self.mergeVisualLines(obs)
-                    if self.photoLinesOK(lines) {
+                    if self.hasStrongLine(lines) {
                         self.finishPhoto(lines, pathNote: pathNote, t0: t0, showDiag: showDiag)
                         return
                     }
-                }
-            }
-
-            // 6.36：按票边自动旋转没读出号码时，用未旋转原图再兜底一次（避免检测到假票边转错角度直接失败）
-            if triedRotate {
-                let obs0 = self.runOCR(base, roi: nil, roiOnly: false, small: smallOn)
-                var lines0: [String]
-                if let b = roi {
-                    let inside0 = obs0.filter {
-                        b.contains(CGPoint(x: $0.boundingBox.midX, y: $0.boundingBox.midY))
-                    }
-                    lines0 = self.mergeVisualLines(inside0)
-                    if !self.photoLinesOK(lines0), inside0.count != obs0.count {
-                        lines0 = self.mergeVisualLines(obs0)
-                    }
-                } else {
-                    lines0 = self.mergeVisualLines(obs0)
-                }
-                if self.photoLinesOK(lines0) {
-                    self.finishPhoto(lines0, pathNote: pathNote + " · 原方向兜底", t0: t0, showDiag: showDiag)
-                    return
                 }
             }
 
