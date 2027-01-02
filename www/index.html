@@ -4059,19 +4059,58 @@ function hmDiagnoseScan(){
   try{ console.warn('[LuckyScan] 未检测到扫描插件｜Capacitor.Plugins keys:', keys||'(空)'); }catch(e){}
   toast('未检测到扫描插件');
 }
+/* 6.40：网页确认通道 —— 扫描页出字后先让网页 scnProbe 判断；解析失败 Swift 自动补拍一张 */
+const scanAttemptListener={p:null,h:null};
+function ensureScanAttemptListener(P){
+  if(scanAttemptListener.p===P && scanAttemptListener.h) return Promise.resolve(scanAttemptListener.h);
+  if(!P || typeof P.addListener!=='function') return Promise.reject(new Error('no listener'));
+  let h;
+  try{
+    h=P.addListener('scanAttempt', ev=>{
+      if(!ev || !ev.id) return;
+      let accept=true;
+      try{ accept=scnProbe(ev.lines||[]).accept; }catch(e){ accept=true; }
+      try{
+        const r=P.confirmScanAttempt({id:ev.id, accept:accept});
+        if(r && typeof r.catch==='function') r.catch(()=>{});
+      }catch(e){}
+    });
+  }catch(e){
+    scanAttemptListener.p=null;
+    scanAttemptListener.h=null;
+    return Promise.reject(e);
+  }
+  if(!h) return Promise.reject(new Error('no listener handle'));
+  scanAttemptListener.p=P;
+  scanAttemptListener.h=h;
+  if(typeof scanAttemptListener.h.catch==='function'){
+    scanAttemptListener.h.catch(()=>{ scanAttemptListener.h=null; scanAttemptListener.p=null; });
+  }
+  return scanAttemptListener.h;
+}
 function scanAndFill(){
   const P=scanPlugin();
   if(!P) return;
   hmHide();
-  P.startScan().then(r=>{
-    const raw=(r&&r.lines)||[];
-    const lines=raw.map(x=>String(x||'').trim()).filter(Boolean);
-    if(!lines.length){ toast('没读到内容，换个角度再试'); return; }
-    scnRun(lines);
-  }).catch(e=>{
-    const msg=String((e&&(e.message||e.error||e))||'');
-    if(msg.indexOf('取消')<0) toast(msg||'扫描失败');
-  });
+  const go=validate=>{
+    let pr;
+    try{ pr = validate ? P.startScan({validateAttempts:true}) : P.startScan(); }
+    catch(e){ toast(String((e&&(e.message||e.error||e))||'扫描失败')); return Promise.resolve(); }
+    return pr.then(r=>{
+      const raw=(r&&r.lines)||[];
+      const lines=raw.map(x=>String(x||'').trim()).filter(Boolean);
+      if(!lines.length){ toast('没读到内容，换个角度再试'); return; }
+      scnRun(lines);
+    }).catch(e=>{
+      const msg=String((e&&(e.message||e.error||e))||'');
+      if(msg.indexOf('取消')<0) toast(msg||'扫描失败');
+    });
+  };
+  if(typeof P.addListener==='function'){
+    ensureScanAttemptListener(P).then(()=>go(true)).catch(()=>go(false));
+  }else{
+    go(false);
+  }
 }
 /* 6.39：标题菜单「诊断记录」—— 直接打开原生诊断列表，不进入扫描页 */
 function openDiagFromMenu(){
@@ -4572,6 +4611,24 @@ function scnRun(lines){
   scnRender();
   $('scnPanel').classList.add('show');
   $('scnMask').classList.add('show');
+}
+/* 6.40：纯验证（不改界面/不写状态/不查历史）——给 Swift 自动补拍判断用，口径与 scnRun 一致 */
+function scnProbe(lines){
+  const type=state.type, mode=state.mode;
+  const src=(lines||[]).map(x=>String(x||'').trim()).filter(Boolean);
+  if(!src.length) return {accept:false};
+  const work=src.slice();
+  const zone=scnFindZone(src, type);
+  const zoneMeta=zone ? scnApplyZone(zone, type, work) : null;
+  const blocks=scnAssemble(work, type, zoneMeta);
+  let accept=false;
+  for(const blk of blocks){
+    if(blk.kind==='dantuo' || blk.kind==='qxcPos'){ accept=true; continue; }
+    if(blk.zone && blk.zone.warn) continue;
+    const p=scnParse(blk.line, type);
+    if(p.ok){ accept=true; break; }
+  }
+  return {accept:accept};
 }
 function scnRender(){
   const list=$('scnList'), foot=$('scnFoot'), go=$('scnGo'), sub=$('scnSub');
