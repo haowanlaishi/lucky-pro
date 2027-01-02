@@ -137,6 +137,7 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
 .hm b{display:inline-block;font-size:11.5px;line-height:1.2;font-weight:bold;letter-spacing:.2px;padding:6px 12px;border-radius:99px;white-space:nowrap;color:#1b6b62;background:rgba(231,246,244,.92);border:1px solid #8fd0c6;box-shadow:0 2px 8px rgba(42,157,143,.18);cursor:pointer;-webkit-user-select:none;user-select:none}
 .hm b.on{color:#b4530f;background:rgba(255,242,230,.95);border-color:#efb27e;box-shadow:0 2px 8px rgba(214,120,32,.22)}
 @media (prefers-color-scheme:dark){.hm b{color:#9fe0d5;background:rgba(23,48,45,.92);border-color:#2f6159;box-shadow:0 2px 8px rgba(0,0,0,.45)}.hm b.on{color:#f0b880;background:rgba(52,35,20,.95);border-color:#7a4f27}}
+@media (max-width:360px){.hm{gap:4px}.hm b{padding:4px 8px;font-size:10.5px}}
 @keyframes qipIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:translateY(0)}}
 .qip-mask{position:fixed;inset:0;background:rgba(0,0,0,.3);z-index:90;display:none}
 .qip-mask.show{display:block}
@@ -641,7 +642,7 @@ html, body { height: 100%; height: 100dvh; overflow: hidden; background: var(--b
     <div class="tabs"><div class="tab active" data-type="ssq">双色球</div><div class="tab" data-type="dlt">大乐透</div><div class="tab" data-type="qxc">七星彩</div></div>
     <div class="ab"><div class="ms"><button class="mb active" data-mode="single">单式</button><button class="mb" data-mode="multi">复式</button></div><button class="ap" id="ap"><span class="c">✓</span><span>追加</span></button><div class="dv"></div><button class="hb" id="hb">记录 <span class="badge" id="badge">0</span></button></div>
   </div>
-  <div class="hp" id="hp"><div class="hh"><div class="ht" id="ht">选号记录</div><button class="ck" id="ck">核对</button><button class="cp" id="cp">复制</button><div class="ta" id="ta" style="display:none;">总计 <span id="tv">0</span> 元</div><button class="cb" id="cb">清空</button><div class="hcb" id="hcb"><span>双击查重</span></div><div class="hm" id="hm"><b id="hmRec">记录查重</b><b id="hmInput">输入查重</b><b id="hmScan" style="display:none">扫描号码</b></div></div><div class="kjstat" id="kjstat"></div><div class="hl" id="hl"></div></div>
+  <div class="hp" id="hp"><div class="hh"><div class="ht" id="ht">选号记录</div><button class="ck" id="ck">核对</button><button class="cp" id="cp">复制</button><div class="ta" id="ta" style="display:none;">总计 <span id="tv">0</span> 元</div><button class="cb" id="cb">清空</button><div class="hcb" id="hcb"><span>双击查重</span></div><div class="hm" id="hm"><b id="hmRec">记录查重</b><b id="hmInput">输入查重</b><b id="hmScan" style="display:none">扫描号码</b><b id="hmDiag" style="display:none">诊断记录</b></div></div><div class="kjstat" id="kjstat"></div><div class="hl" id="hl"></div></div>
   <div class="panel" id="mp"><div class="rd" id="rd"></div><div class="ra" id="ra"></div><div class="qp" id="qp" style="display:none"></div><div class="pr" id="pr"></div><div class="hot" id="hotw"></div><div class="pa" id="pa"></div></div>
 </div>
 <div class="btns collapsed" id="bottom-btns"><button class="btn br" id="rb"><span class="lbl lbl-full">🎲 机选填满</span><span class="lbl lbl-mini">🎲 机选</span></button><button class="btn bs" id="cf"><span class="lbl lbl-full">✅ 确认选号</span><span class="lbl lbl-mini">✅ 确认</span></button></div>
@@ -4072,6 +4073,20 @@ function scanAndFill(){
     if(msg.indexOf('取消')<0) toast(msg||'扫描失败');
   });
 }
+/* 6.39：标题菜单「诊断记录」—— 直接打开原生诊断列表，不进入扫描页 */
+function openDiagFromMenu(){
+  const P=scanPlugin();
+  if(!P) return;
+  hmHide();
+  if(typeof P.openDiagnostics!=='function'){ toast('当前安装包不支持诊断记录，请更新'); return; }
+  const pr=P.openDiagnostics();
+  if(pr && typeof pr.catch==='function'){
+    pr.catch(e=>{
+      const msg=String((e&&(e.message||e.error||e))||'');
+      toast(msg||'打开诊断记录失败');
+    });
+  }
+}
 /* ===== 6.17：扫码结果面板（逐行勾选 → 写入记录） =====
    口径：噪声行默认隐藏；历史重号默认勾上只标注；已在记录中的行可勾但默认不勾；同批重复按新增；每条一注。 */
 const scnState={type:'ssq', mode:'single', rows:[], showAll:false};
@@ -4652,9 +4667,9 @@ function scnWrite(){
     qipOpen();
   });
   // 6.17：只有真装了 LuckyScan 原生插件才露出这颗胶囊；bridge 可能晚于脚本就绪，补两次检查
-  const scan=$('hmScan');
+  const scan=$('hmScan'), diag=$('hmDiag');
   if(scan){
-    const showScan=()=>{ try{ if(scanPlugin()){ scan.style.display=''; /* 6.33：插件晚就绪时，补渲染空状态的扫码图标 */
+    const showScan=()=>{ try{ if(scanPlugin()){ scan.style.display=''; if(diag) diag.style.display=''; /* 6.33：插件晚就绪时，补渲染空状态的扫码图标 */
       const eEl=$('etScan'), hEl=$('hl');
       if(!eEl && hEl && hEl.querySelector('.et') && state.view!=='star') renderList(); } }catch(e){} };
     showScan();
@@ -4664,6 +4679,11 @@ function scnWrite(){
       e.stopPropagation();
       if(!scanPlugin()){ hmDiagnoseScan(); return; }
       scanAndFill();
+    });
+    if(diag) diag.addEventListener('click', e=>{
+      e.stopPropagation();
+      if(!scanPlugin()){ hmDiagnoseScan(); return; }
+      openDiagFromMenu();
     });
   }
   // 点空白收起（点标题栏本身交给双击判定，这里不收）
