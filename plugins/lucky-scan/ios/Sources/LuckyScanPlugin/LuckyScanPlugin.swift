@@ -490,11 +490,13 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
             let half = raw.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? raw
             if noiseKeys.contains(where: { half.contains($0) }) { continue }
             if half.range(of: dateRe, options: .regularExpression) != nil { continue }
+            // 6.38：先去掉行尾倍数尾巴（12[5倍] 的 '[' 被认成 1 → 1215倍]），避免 1215 被当作 4 位长编号整行跳过
+            let body = half.replacingOccurrences(of: #"\d+\s*倍.*$"#, with: " ", options: .regularExpression)
             // 按非数字切数字段（保留原始空格，不先删空格）
-            let segs = half.split(whereSeparator: { !isD($0) })
+            let segs = body.split(whereSeparator: { !isD($0) })
             // 兜底：整行只有一个数字段、长度 12–14 且不含其它字符（OCR 漏空格的号码行）
             if segs.count == 1, let only = segs.first, (12...14).contains(only.count) {
-                let rest = half.filter { !isD($0) }.trimmingCharacters(in: .whitespacesAndNewlines)
+                let rest = body.filter { !isD($0) }.trimmingCharacters(in: .whitespacesAndNewlines)
                 if rest.isEmpty { return true }
             }
             if segs.contains(where: { $0.count >= 4 }) { continue }
