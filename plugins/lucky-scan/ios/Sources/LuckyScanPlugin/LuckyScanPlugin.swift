@@ -17,10 +17,12 @@ public class LuckyScanPlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "startScan", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "closeScan", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "confirmScanAttempt", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openDiagnostics", returnType: CAPPluginReturnPromise)
     ]
 
     private var scanner: LuckyScanViewController?
+    private var pendingAttemptCheckId: String?
 
     @objc func startScan(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
@@ -33,7 +35,25 @@ public class LuckyScanPlugin: CAPPlugin, CAPBridgedPlugin {
                 return
             }
             let vc = LuckyScanViewController()
+            let validateAttempts = call.getBool("validateAttempts") ?? false
+            if validateAttempts {
+                // 6.40：抓帧识别后先不关扫描页，把 lines 交给网页 scnProbe 确认；
+                // 网页回调 confirmScanAttempt，超时未回调按旧逻辑直接通过，避免卡死
+                vc.onValidateAttempt = { [weak self] lines in
+                    guard let self = self else { return }
+                    let id = UUID().uuidString
+                    self.pendingAttemptCheckId = id
+                    let payload: [String: Any] = ["id": id, "lines": lines]
+                    self.notifyListeners("scanAttempt", data: payload)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                        guard let self = self, self.pendingAttemptCheckId == id else { return }
+                        self.pendingAttemptCheckId = nil
+                        self.scanner?.completeValidation(accept: true, timedOut: true)
+                    }
+                }
+            }
             vc.onFinish = { [weak self] lines, err in
+                self?.pendingAttemptCheckId = nil
                 self?.scanner = nil
                 if let e = err {
                     call.reject(e)
@@ -49,9 +69,27 @@ public class LuckyScanPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func closeScan(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
+            self.pendingAttemptCheckId = nil
             self.scanner?.cancelAndDismiss()
             self.scanner = nil
             call.resolve()
+        }
+    }
+
+    @objc func confirmScanAttempt(_ call: CAPPluginCall) {
+        guard let id = call.getString("id") else {
+            call.reject("缺少 id")
+            return
+        }
+        let accept = call.getBool("accept") ?? false
+        DispatchQueue.main.async {
+            guard self.pendingAttemptCheckId == id else {
+                call.resolve(["matched": false])
+                return
+            }
+            self.pendingAttemptCheckId = nil
+            self.scanner?.completeValidation(accept: accept)
+            call.resolve(["matched": true])
         }
     }
 
@@ -272,6 +310,15 @@ private func diagLoadThumbnail(_ url: URL, maxPixel: CGFloat) -> UIImage? {
 final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDelegate {
 
     var onFinish: (([String], String?) -> Void)?
+    /// 6.40：设置后，抓帧出字先交给网页确认；网页判定失败才自动补拍一张
+    var onValidateAttempt: (([String]) -> Void)?
+    private var validationCompletion: ((Bool, Bool) -> Void)?
+    private var validationPending = false
+    private var shotAttempt = 0
+    private var retryTimer: Timer?
+    /// 抓帧序号：切模式时自增，作废还在路上的旧照片回调和后台 OCR 结果
+    private var activeScanSeq = 0
+    private var captureSeq = 0
 
     private let session = AVCaptureSession()
     private let sessionQueue = DispatchQueue(label: "lucky.scan.session")
@@ -354,6 +401,9 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         cancelAutoShot()
+        cancelAutoRetry()
+        validationPending = false
+        validationCompletion = nil
         cancelLiveTimer()
         recordLiveDiag(status: "页面关闭", lines: [])
         stopLiveScanner()
@@ -848,6 +898,13 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
     }
 
     @objc private func tapMode() {
+        let wasValidating = validationPending
+        cancelAutoRetry()
+        cancelValidation()
+        // 6.41：只有“等网页确认”时才清 busy；拍照/OCR 中的 busy 保留到旧回调收尾，靠序号作废旧结果
+        if wasValidating { busy = false }
+        activeScanSeq += 1
+        shotAttempt = 0
         if liveMode {
             // 从实时切回抓帧：停掉系统实时识别，重新拉起照片相机会话
             cancelLiveTimer()
@@ -1028,18 +1085,64 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
     }
 
     @objc private func tapShot() {
-        guard !done, !busy else { return }
+        guard !done, !busy, !validationPending else { return }
         guard photoReady, session.isRunning else {
             setTip("抓帧还没就绪，稍等一下再点")
             return
         }
         autoShotDone = true
         cancelAutoShot()
+        cancelAutoRetry()
+        shotAttempt = 1
+        startPhotoCapture(tip: "正在拍照…")
+    }
+
+    private func startPhotoCapture(tip: String) {
         busy = true
+        activeScanSeq += 1
+        captureSeq = activeScanSeq
         shotStartAt = CACurrentMediaTime()
-        setTip("正在拍照…")
+        setTip(tip)
         let settings = AVCapturePhotoSettings()
         photoOutput.capturePhoto(with: settings, delegate: self)
+    }
+
+    /// 6.40：网页判定首张失败后，自动补拍一张（每次抓帧动作最多 2 张）
+    private func scheduleAutoRetry() {
+        cancelAutoRetry()
+        guard !done, !liveMode, shotAttempt < 2 else { return }
+        setTip("没解析出号码，自动补拍（2/2）…")
+        retryTimer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { [weak self] _ in
+            guard let self = self else { return }
+            self.retryTimer = nil
+            guard !self.done, !self.busy, !self.validationPending, !self.liveMode else { return }
+            guard self.photoReady, self.session.isRunning else {
+                self.setTip("抓帧还没就绪，请点「抓一帧」重试")
+                return
+            }
+            self.shotAttempt = 2
+            self.startPhotoCapture(tip: "自动补拍（2/2）…")
+        }
+    }
+
+    private func cancelAutoRetry() {
+        retryTimer?.invalidate()
+        retryTimer = nil
+    }
+
+    private func cancelValidation() {
+        validationPending = false
+        validationCompletion = nil
+    }
+
+    /// 插件收到网页 confirmScanAttempt 后回调（主线程）；timedOut=true 表示网页没按时回调，按旧流程放行
+    func completeValidation(accept: Bool, timedOut: Bool = false) {
+        guard !done, validationPending else { return }
+        validationPending = false
+        busy = false
+        let cb = validationCompletion
+        validationCompletion = nil
+        cb?(accept, timedOut)
     }
 
     /// 引导框：横向 86% 宽不变；高度拉长成竖状（实票是一注一行、多注往下叠），顶部上提到屏高 16%
@@ -1263,6 +1366,9 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
         if done { return }
         done = true
         cancelAutoShot()
+        cancelAutoRetry()
+        cancelValidation()
+        busy = false
         cancelLiveTimer()
         recordLiveDiag(status: "已关闭取消", lines: [])
         stopLiveScanner()
@@ -1409,7 +1515,8 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
         busy = false
-        guard !done else { return }
+        let seq = captureSeq
+        guard !done, !liveMode, seq == activeScanSeq else { return }
         if let err = error {
             recordGrabDiag(imageData: nil, imageSize: nil, ok: false, status: "拍照失败",
                            lines: [], ocrText: [err.localizedDescription], shotAt: shotStartAt,
@@ -1433,7 +1540,7 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
         }
         recognizePhoto(cg, orientation: cgOrientation(image.imageOrientation),
                        photoData: data, pixelSize: CGSize(width: cg.width, height: cg.height),
-                       shotAt: shotStartAt)
+                       shotAt: shotStartAt, seq: seq)
     }
 
     private func cgOrientation(_ o: UIImage.Orientation) -> CGImagePropertyOrientation {
@@ -1457,7 +1564,8 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
     /// 任一主路径没读到完整号码，都退回原图整张再判一次（兜底）。
     /// 先把 EXIF 方向烘进像素（oriented），之后全在“眼睛看到”的坐标系里，只有一套数字。
     private func recognizePhoto(_ cgImage: CGImage, orientation: CGImagePropertyOrientation,
-                                photoData: Data, pixelSize: CGSize, shotAt: CFTimeInterval) {
+                                photoData: Data, pixelSize: CGSize, shotAt: CFTimeInterval, seq: Int) {
+        guard !done, !liveMode, seq == activeScanSeq else { busy = false; return }
         busy = true
         setTip("正在识别…")
         let roi = roiRect
@@ -1499,7 +1607,7 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
                         if self.hasStrongLine(lines) {
                             self.finishPhoto(lines, pathNote: prefix + "透视 \(self.fmtDeg(ang))°", t0: t0,
                                              showDiag: showDiag, rotationDeg: 0, ocrText: lastOcrText,
-                                             photoData: photoData, pixelSize: pixelSize, shotAt: shotAt)
+                                             photoData: photoData, pixelSize: pixelSize, shotAt: shotAt, seq: seq)
                             return
                         }
                         perspNote = "透视未成，回退"
@@ -1534,7 +1642,7 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
                 if self.hasStrongLine(lines) {
                     self.finishPhoto(lines, pathNote: pathNote, t0: t0, showDiag: showDiag,
                                      rotationDeg: rotationDeg, ocrText: lastOcrText,
-                                     photoData: photoData, pixelSize: pixelSize, shotAt: shotAt)
+                                     photoData: photoData, pixelSize: pixelSize, shotAt: shotAt, seq: seq)
                     return
                 }
                 // 兜底：框内没读到就退整张
@@ -1543,7 +1651,7 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
                 if self.hasStrongLine(whole) {
                     self.finishPhoto(whole, pathNote: pathNote + "·兜底整张", t0: t0, showDiag: showDiag,
                                      rotationDeg: rotationDeg, ocrText: lastOcrText,
-                                     photoData: photoData, pixelSize: pixelSize, shotAt: shotAt)
+                                     photoData: photoData, pixelSize: pixelSize, shotAt: shotAt, seq: seq)
                     return
                 }
             } else {
@@ -1557,7 +1665,7 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
                     if self.hasStrongLine(lines) {
                         self.finishPhoto(lines, pathNote: pathNote, t0: t0, showDiag: showDiag,
                                          rotationDeg: rotationDeg, ocrText: lastOcrText,
-                                         photoData: photoData, pixelSize: pixelSize, shotAt: shotAt)
+                                         photoData: photoData, pixelSize: pixelSize, shotAt: shotAt, seq: seq)
                         return
                     }
                     // 兜底：框内没读到完整号码，退整张再判一次
@@ -1567,7 +1675,7 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
                         if self.hasStrongLine(whole) {
                             self.finishPhoto(whole, pathNote: pathNote + "·兜底整张", t0: t0, showDiag: showDiag,
                                              rotationDeg: rotationDeg, ocrText: lastOcrText,
-                                             photoData: photoData, pixelSize: pixelSize, shotAt: shotAt)
+                                             photoData: photoData, pixelSize: pixelSize, shotAt: shotAt, seq: seq)
                             return
                         }
                     }
@@ -1577,7 +1685,7 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
                     if self.hasStrongLine(lines) {
                         self.finishPhoto(lines, pathNote: pathNote, t0: t0, showDiag: showDiag,
                                          rotationDeg: rotationDeg, ocrText: lastOcrText,
-                                         photoData: photoData, pixelSize: pixelSize, shotAt: shotAt)
+                                         photoData: photoData, pixelSize: pixelSize, shotAt: shotAt, seq: seq)
                         return
                     }
                 }
@@ -1587,11 +1695,15 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
             let ocrForDiag = lastOcrText
             DispatchQueue.main.async {
                 self.busy = false
-                guard !self.done else { return }
+                guard !self.done, !self.liveMode, seq == self.activeScanSeq else { return }
+                let canRetry = self.onValidateAttempt != nil && self.shotAttempt < 2
                 self.recordGrabDiag(imageData: photoData, imageSize: pixelSize, ok: false,
-                                    status: "没读到完整号码", lines: [], ocrText: ocrForDiag,
+                                    status: canRetry ? "没读到完整号码·自动补拍" : "没读到完整号码",
+                                    lines: [], ocrText: ocrForDiag,
                                     shotAt: shotAt, t0: t0, rotationDeg: rotationDeg, path: pathNote)
-                if showDiag {
+                if canRetry {
+                    self.scheduleAutoRetry()
+                } else if showDiag {
                     self.setTip(String(format: "没读到完整号码，再点「抓一帧」\n%@ · %.2fs", pathNote, elapsed))
                 } else {
                     self.setTip("没读到完整号码，把票放正、让号码占满框，再点「抓一帧」")
@@ -1600,21 +1712,51 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
         }
     }
 
-    /// 后台收工：算耗时、拼诊断，回主线程走 succeed
+    /// 后台收工：算耗时、拼诊断，回主线程；新流程先交网页确认，失败再自动补拍一张
     private func finishPhoto(_ lines: [String], pathNote: String, t0: CFTimeInterval, showDiag: Bool,
                              rotationDeg: CGFloat, ocrText: [String], photoData: Data,
-                             pixelSize: CGSize, shotAt: CFTimeInterval) {
+                             pixelSize: CGSize, shotAt: CFTimeInterval, seq: Int) {
         let elapsed = CACurrentMediaTime() - t0
         let hasBet = Self.hasBetLine(lines)
         let diag: String? = showDiag ? String(format: "%@ · %.2fs · %d 行", pathNote, elapsed, lines.count) : nil
         DispatchQueue.main.async {
             self.busy = false
-            guard !self.done else { return }
-            self.recordGrabDiag(imageData: photoData, imageSize: pixelSize,
-                                ok: hasBet, status: hasBet ? "成功" : "没识别到号码",
-                                lines: lines, ocrText: ocrText, shotAt: shotAt, t0: t0,
-                                rotationDeg: rotationDeg, path: pathNote)
-            self.succeed(with: lines, diag: diag)
+            guard seq == self.activeScanSeq, !self.done, !self.liveMode else { return }
+            if let validator = self.onValidateAttempt {
+                self.validationPending = true
+                self.busy = true
+                self.setTip("正在确认号码…")
+                self.validationCompletion = { [weak self] accept, timedOut in
+                    guard let self = self, seq == self.activeScanSeq, !self.done, !self.liveMode else { return }
+                    if accept {
+                        self.recordGrabDiag(imageData: photoData, imageSize: pixelSize,
+                                            ok: true, status: timedOut ? "网页确认超时·已放行" : "成功",
+                                            lines: lines, ocrText: ocrText, shotAt: shotAt, t0: t0,
+                                            rotationDeg: rotationDeg, path: pathNote)
+                        self.succeed(with: lines, diag: diag, forceOk: true)
+                    } else {
+                        let canRetry = self.shotAttempt < 2
+                        self.recordGrabDiag(imageData: photoData, imageSize: pixelSize,
+                                            ok: false, status: canRetry ? "网页未解析·自动补拍" : "网页未解析",
+                                            lines: lines, ocrText: ocrText, shotAt: shotAt, t0: t0,
+                                            rotationDeg: rotationDeg, path: pathNote)
+                        if canRetry {
+                            self.scheduleAutoRetry()
+                        } else if showDiag {
+                            self.setTip(String(format: "没解析出号码，再点「抓一帧」重试\n%@ · %.2fs", pathNote, elapsed))
+                        } else {
+                            self.setTip("没解析出号码，再点「抓一帧」重试")
+                        }
+                    }
+                }
+                validator(lines)
+            } else {
+                self.recordGrabDiag(imageData: photoData, imageSize: pixelSize,
+                                    ok: hasBet, status: hasBet ? "成功" : "没识别到号码",
+                                    lines: lines, ocrText: ocrText, shotAt: shotAt, t0: t0,
+                                    rotationDeg: rotationDeg, path: pathNote)
+                self.succeed(with: lines, diag: diag)
+            }
         }
     }
 
@@ -1820,15 +1962,17 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
 
     /// 实时、抓帧两条路径共用的收工动作；diag 非空时在 tip 上显示诊断并多停 0.7 秒让人看清。
     /// 只有识别到 ≥1 注号码（hasBetLine）才走 markSuccess 的变绿/动效；没有号码时框和四角保持原样、不变绿、不缩放
-    private func succeed(with lines: [String], diag: String? = nil) {
+    private func succeed(with lines: [String], diag: String? = nil, forceOk: Bool = false) {
         guard !done else { return }
         done = true
         cancelAutoShot()
+        cancelAutoRetry()
+        cancelValidation()
         if liveMode {
             recordLiveDiag(status: liveEndNote.isEmpty ? "稳定成功" : liveEndNote, lines: lines)
         }
         stopLiveScanner()
-        let hasBet = Self.hasBetLine(lines)
+        let hasBet = forceOk || Self.hasBetLine(lines)
         if hasBet { markSuccess() }
         stopSessionIfNeeded()
         let wait: TimeInterval
@@ -1870,6 +2014,8 @@ final class LuckyScanViewController: UIViewController, AVCapturePhotoCaptureDele
     }
 
     func cancelAndDismiss() {
+        cancelAutoRetry()
+        cancelValidation()
         if !done {
             done = true
             cancelAutoShot()
