@@ -16,7 +16,8 @@ public class LuckyScanPlugin: CAPPlugin, CAPBridgedPlugin {
     public let jsName = "LuckyScan"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "startScan", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "closeScan", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "closeScan", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openDiagnostics", returnType: CAPPluginReturnPromise)
     ]
 
     private var scanner: LuckyScanViewController?
@@ -51,6 +52,40 @@ public class LuckyScanPlugin: CAPPlugin, CAPBridgedPlugin {
             self.scanner?.cancelAndDismiss()
             self.scanner = nil
             call.resolve()
+        }
+    }
+
+    // 6.39：网页标题菜单的「诊断记录」入口，不经过扫描页，直接以全屏 modal 打开诊断列表
+    @objc func openDiagnostics(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            if self.scanner != nil {
+                call.reject("扫描界面运行中，稍后再看诊断记录")
+                return
+            }
+            guard let host = self.bridge?.viewController else {
+                call.reject("找不到宿主视图")
+                return
+            }
+            var top = host
+            while let p = top.presentedViewController, !p.isBeingDismissed {
+                top = p
+            }
+            if top is ScanDiagListViewController {
+                call.resolve()
+                return
+            }
+            if let nav = top as? UINavigationController, let cur = nav.topViewController, cur is ScanDiagListViewController {
+                call.resolve()
+                return
+            }
+            let list = ScanDiagListViewController()
+            let nav = UINavigationController(rootViewController: list)
+            nav.overrideUserInterfaceStyle = .dark
+            nav.modalPresentationStyle = .fullScreen
+            list.onClose = { [weak nav] in nav?.dismiss(animated: true) }
+            top.present(nav, animated: true) {
+                call.resolve()
+            }
         }
     }
 }
