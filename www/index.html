@@ -4291,6 +4291,7 @@ function scnZoneNumRow(t){
   s=s.replace(/^[\s\u2460-\u24FF\u3251-\u325F\u32B1-\u32BF]+/,'');
   s=s.replace(/[\[【（(][^\]】）)]*[\]】）)]/g,' ');
   s=s.replace(/\d+\s*倍/g,' ').replace(/[x×]\s*\d+/gi,' ');
+  s=s.replace(/[\]】)）]+\s*$/,'');
   if(/[^\d\s+\-，,、;；|｜]/.test(s)) return false;
   return (s.match(/\d/g)||[]).length>=7;
 }
